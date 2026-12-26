@@ -1,0 +1,52 @@
+[project]
+name = "hotword-compiler"
+version = "0.1.0"
+description = "Write a hotword list into the weights of a Parakeet TDT decoder"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+    "huggingface-hub>=0.30",
+    "numpy>=1.26",
+    "onnx>=1.17",
+    "onnxruntime>=1.20",
+    "tokenizers>=1.0",
+]
+
+[project.scripts]
+hotword-compiler = "hotword_compiler.cli:main"
+
+[dependency-groups]
+dev = [
+    "mypy>=1.13",
+    "pytest>=8",
+    "ruff>=0.8",
+]
+eval = [
+    "jiwer>=3",
+    "pyarrow>=17",
+    "soundfile>=0.12",
+]
+
+[tool.uv]
+default-groups = ["dev", "eval"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["scripts"]
+markers = ["model: needs the files from scripts/download_models.py"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "I", "N", "RUF", "SIM", "UP", "W"]
+
+[[tool.mypy.overrides]]
+module = ["onnxruntime"]
+ignore_missing_imports = true

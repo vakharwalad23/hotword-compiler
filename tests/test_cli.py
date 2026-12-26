@@ -1,0 +1,41 @@
+from pathlib import Path
+
+import pytest
+
+from hotword_compiler.cli import main
+
+
+def run(command: str, folder: Path, *extra: str) -> int:
+    return main([command, "--models-dir", str(folder), *extra])
+
+
+@pytest.mark.parametrize("layout", ["auto", "trie", "register"])
+def test_compile_then_verify(tiny_dir: Path, layout: str) -> None:
+    words = tiny_dir / "words.txt"
+    words.write_text("abc\nabd\n")
+    out = str(tiny_dir / "outputs" / "compiled.onnx")
+    listed = ["--words-file", str(words), "xyz"]
+    assert run("compile", tiny_dir, *listed, "--layout", layout, "-o", out) == 0
+    assert run("verify", tiny_dir, *listed, "--compiled", out) == 0
+    assert run("verify", tiny_dir, *listed, "--compiled", out, "--boost", "7.5") == 1
+
+
+def test_compiled_model_is_refused(tiny_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    out = str(tiny_dir / "compiled.onnx")
+    assert run("compile", tiny_dir, "abc", "-o", out) == 0
+    assert run("compile", tiny_dir, "abc", "--decoder", out) == 2
+    assert "already has hotwords" in capsys.readouterr().err
+
+
+def test_single_piece_word_warns(tiny_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run("compile", tiny_dir, "a", "bc", "-o", str(tiny_dir / "out.onnx")) == 0
+    assert "warning: 'a' is a single piece" in capsys.readouterr().err
+
+
+def test_empty_list_fails(tiny_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run("compile", tiny_dir) == 2
+    assert "at least one hotword" in capsys.readouterr().err
+
+
+def test_missing_model_fails(tmp_path: Path) -> None:
+    assert run("compile", tmp_path, "abc") == 2
