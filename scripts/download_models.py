@@ -22,10 +22,12 @@ SOURCES = {
 
 def main() -> None:
     """Download every file that is not in models/ yet."""
-    for (repo, revision), names in SOURCES.items():
-        for name in names:
-            path = hf_hub_download(repo, name, revision=revision, local_dir=MODELS_DIR)
-            print(path)
+    paths = [
+        Path(hf_hub_download(repo, name, revision=revision, local_dir=MODELS_DIR))
+        for (repo, revision), names in SOURCES.items()
+        for name in names
+    ]
+    print(f"{sum(p.stat().st_size for p in paths) / 1e6:.0f} MB in {MODELS_DIR}")
 
 
 if __name__ == "__main__":
