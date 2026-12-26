@@ -34,7 +34,7 @@ def made_up_trie(names: int) -> Trie:
 def difference(layout: Layout, names: int, boost: float) -> float:
     trie = made_up_trie(names)
     original = Decoder(DECODER)
-    compiled = compile_model(onnx.load(DECODER), trie, Boosts(follow=boost), layout)
+    compiled = compile_model(onnx.load(DECODER), trie, Boosts(follow=boost), layout, 96)
     return largest_difference(
         original,
         Decoder(compiled.SerializeToString()),
@@ -44,12 +44,12 @@ def difference(layout: Layout, names: int, boost: float) -> float:
 
 
 @pytest.mark.parametrize("names", [20, 200])
-@pytest.mark.parametrize("layout", ["trie"])
+@pytest.mark.parametrize("layout", ["trie", "register"])
 def test_scores_match_the_reference(layout: Layout, names: int) -> None:
     assert difference(layout, names, boost=8.0) < TOLERANCE
 
 
-@pytest.mark.parametrize("layout", ["trie"])
+@pytest.mark.parametrize("layout", ["trie", "register"])
 def test_checker_sees_a_wrong_boost(layout: Layout) -> None:
     assert difference(layout, 20, boost=7.5) == pytest.approx(0.5, abs=0.01)
 

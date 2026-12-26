@@ -2,11 +2,12 @@ import onnx
 import pytest
 
 from hotword_compiler.decode import Decoder
-from hotword_compiler.layouts import Layout, compile_model
+from hotword_compiler.layouts import Layout, compile_model, default_code_size, smaller_layout
+from hotword_compiler.layouts.register import piece_codes
 from hotword_compiler.trie import Boosts, Trie, reference_bonus
 from hotword_compiler.verify import TOLERANCE, largest_difference, random_history
 
-LAYOUTS: list[Layout] = ["trie"]
+LAYOUTS: list[Layout] = ["trie", "register"]
 BLANK = 27
 BOOSTS = Boosts(first=1.5)
 HOTWORDS = {
@@ -28,7 +29,7 @@ def difference(
     expected: Boosts = BOOSTS,
 ) -> float:
     trie = Trie(hotwords)
-    widened = compile_model(model, trie, compiled, layout)
+    widened = compile_model(model, trie, compiled, layout, code_size=96)
     return largest_difference(
         Decoder(model.SerializeToString()),
         Decoder(widened.SerializeToString()),
@@ -61,10 +62,22 @@ def test_checker_sees_a_wrong_boost(tiny_model: onnx.ModelProto, layout: Layout)
 
 @pytest.mark.parametrize("layout", LAYOUTS)
 def test_only_widths_change(tiny_model: onnx.ModelProto, layout: Layout) -> None:
-    compiled = compile_model(tiny_model, Trie([[1, 2, 3]]), Boosts(), layout)
+    compiled = compile_model(tiny_model, Trie([[1, 2, 3]]), Boosts(), layout, 96)
     onnx.checker.check_model(compiled, full_check=True)
     for field in ("input", "output"):
         names = [[v.name for v in getattr(m.graph, field)] for m in (tiny_model, compiled)]
         assert names[0] == names[1]
     nodes = [[(n.op_type, n.input, n.output) for n in m.graph.node] for m in (tiny_model, compiled)]
     assert nodes[0] == nodes[1]
+
+
+def test_short_codes_are_rejected() -> None:
+    with pytest.raises(ValueError, match="raise the code size"):
+        piece_codes([1, 2], BLANK + 1, 4)
+
+
+def test_auto_picks_the_smaller_lstm() -> None:
+    assert smaller_layout(Trie([[1, 2, 3]]), 96) == "trie"
+    pairs = [[a, b] for a in range(1, 12) for b in range(12, 27)]
+    assert smaller_layout(Trie(pairs), 96) == "register"
+    assert (default_code_size(200), default_code_size(1000)) == (96, 128)
