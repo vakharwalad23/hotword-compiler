@@ -1,40 +1,42 @@
+from pathlib import Path
+from typing import cast
+
 import numpy as np
+import onnx
 import pytest
-from evaluate import TEST_NAMES, TUNING_NAMES, Clip, count_names, longer_list, word_error_rate
+from clips import Clip
+from evaluate import Bench, Result, Setting, frames_early
 
-SILENCE = np.zeros((1, 1), np.float32)
+from hotword_compiler.decode import Decoder, Encoder, Transcript
+from hotword_compiler.tokens import load_tokenizer
+from hotword_compiler.trie import Boosts
 
-
-def test_names_count_only_when_spelled_exactly() -> None:
-    clips = [Clip(SILENCE, "Ask Qwen."), Clip(SILENCE, "Ask Qwen."), Clip(SILENCE, "No name.")]
-    assert count_names(["Qwen"], clips, ["Ask Qwen", "Ask Qwens", "Qwen"]) == ("1 of 2", "1 of 2")
-
-
-@pytest.mark.parametrize(
-    ("name", "spoken", "text", "strict"),
-    [
-        ("PostgreSQL", "Ask PostgreSQL now.", "Ask PostgreSQL now.", "1 of 1"),
-        ("PostgreSQL", "Ask PostgreSQL now.", "Ask PostgreSQL SQL now.", "0 of 1"),
-        ("PostgreSQL", "Ask PostgreSQL now.", "Ask PostgreSQL, sql now.", "0 of 1"),
-        ("Qwen", "Ask Qwen now.", "Ask Qwen Qwen now.", "0 of 1"),
-        # "is" is part of "Redis", but here it was spoken.
-        ("Redis", "Redis is first.", "Redis is first.", "1 of 1"),
-        ("Redis", "Redis is first.", "Redis dis is first.", "0 of 1"),
-    ],
-)
-def test_strict_count_rejects_a_repeated_part(
-    name: str, spoken: str, text: str, strict: str
-) -> None:
-    assert count_names([name], [Clip(SILENCE, spoken)], [text]) == (strict, "1 of 1")
+SETTING = Setting(variants=False, boosts=Boosts(first=20.0, follow=30.0, blank=3.0))
+FRAMES = np.random.default_rng(0).normal(size=(20, 6)).astype(np.float32)
 
 
-def test_word_error_rate_ignores_case_and_punctuation() -> None:
-    clips = [Clip(SILENCE, "IT'S A LONG DAY")]
-    assert word_error_rate(clips, ["It's a long day."]) == 0
-    assert word_error_rate(clips, ["It's a day."]) == pytest.approx(25)
+@pytest.fixture
+def bench(tiny_dir: Path, tiny_model: onnx.ModelProto) -> Bench:
+    tokenizer = load_tokenizer(tiny_dir / "tokenizer.json")
+    decoder = Decoder(tiny_model.SerializeToString())
+    return Bench(cast(Encoder, None), tokenizer, decoder, tiny_model)
 
 
-def test_name_lists_do_not_overlap() -> None:
-    assert not set(TUNING_NAMES) & set(longer_list(1000))
-    assert len(set(longer_list(1000))) == 1000
-    assert longer_list(20) == list(TEST_NAMES)
+def test_compiled_models_agree_with_the_loop(bench: Bench) -> None:
+    result = bench.checked(["xyz"], SETTING, [Clip(FRAMES, "xyz")])
+    assert result.tokens != bench.original([Clip(FRAMES, "xyz")]).tokens
+    assert (bench.disagreements, bench.compared) == (0, 2)
+
+
+def test_a_wrong_compiled_model_is_counted(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bench, "compiled", lambda *_: bench.model.SerializeToString())
+    bench.checked(["xyz"], SETTING, [Clip(FRAMES, "xyz")])
+    assert (bench.disagreements, bench.compared) == (2, 2)
+
+
+def test_an_earlier_name_counts_as_positive(bench: Bench) -> None:
+    before, after = (
+        Result([Transcript([1, 2, 3], frames, 3)], ["abc"], 0.0)
+        for frames in ([1, 3, 9], [1, 2, 4])
+    )
+    assert frames_early(bench, ["abc"], [Clip(FRAMES, "abc")], before, after) == [5]

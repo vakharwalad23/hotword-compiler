@@ -13,7 +13,8 @@ version, read [IDEA.md](IDEA.md).
 8. [Worked example](#8-worked-example)
 9. [Why the layouts are exact](#9-why-the-layouts-are-exact)
 10. [The decoding loop](#10-the-decoding-loop)
-11. [Verification](#11-verification)
+11. [Why a name is written early](#11-why-a-name-is-written-early)
+12. [Verification](#12-verification)
 
 ## 1. Notation
 
@@ -29,6 +30,7 @@ version, read [IDEA.md](IDEA.md).
 | $L$ | number of pieces on the longest path to an inner node |
 | $d$ | number of values in a piece code |
 | $b_1, b$ | bonus for starting a hotword and for continuing one, by default 0 and 8 |
+| $k$ | bonus for blank while a name is in progress, by default 0 |
 | $K$ | gate constant, 40 |
 | $A$ | $\tanh(1)$, the output of a unit that is on |
 | $\sigma$ | the logistic function |
@@ -48,6 +50,16 @@ After a history of emitted pieces, token $t$ gets the bonus
 $$
 \text{bonus}(t) = b_1 \cdot [t \text{ starts a hotword}] + b \cdot \left|\lbrace n \text{ active} : t \text{ is the piece of a child of } n \rbrace\right|
 $$
+
+Blank means "write nothing and wait". It gets a smaller bonus while a name is in progress:
+
+$$
+\text{bonus}(\text{blank}) = k \cdot \left|\lbrace n \text{ active} : n \text{ has children} \rbrace\right|
+$$
+
+A finished name has no children and gives blank nothing. The compiler refuses $k < 0$ and $k \ge b$,
+because a blank that gains as much as the next piece would cancel the boost. If two names overlap, their
+blank bonuses add up, and the sum can be larger than $b$.
 
 The active nodes follow a simple rule. If piece $t$ is emitted, then
 
@@ -98,7 +110,7 @@ flowchart LR
     N1 --> N2["LSTM 2, new units<br/>active nodes or last pieces"]
     N2 -->|"state of the last step"| N2
     N2 --> NJ["joint, new ReLU units<br/>one per inner node"]
-    NJ -->|"weight b to each child piece"| O
+    NJ -->|"weight b to each child piece,<br/>weight k to blank"| O
     classDef new fill:#fde68a,stroke:#b45309,color:#111827
     class EN,N1,N2,NJ new
 ```
@@ -109,14 +121,21 @@ The yellow boxes are new. No arrow goes from a yellow box to an old one, except 
 
 Both layouts add one ReLU unit $u_n$ per inner node $n$. Its encoder weights and encoder bias are 0, so
 the audio cannot move it. The layout makes sure that $u_n$ is 1 when $n$ is active and 0 otherwise. Its
-output weight is $b$ to the piece of every child of $n$. The constant $b_1$ is added to the output bias
-of every first piece. The new part of the scores is therefore
+output weight is $b$ to the piece of every child of $n$, and $k$ to blank. The constant $b_1$ is added to
+the output bias of every first piece. The new part of the token scores is therefore
 
 $$
 \Delta s_t = b_1 \cdot [t \text{ starts a hotword}] + \sum_{n \text{ inner}} b \cdot u_n \cdot [t \text{ is the piece of a child of } n]
 $$
 
-which is the bonus of section 2. What is left is to compute $u_n$.
+and the new part of the blank score is
+
+$$
+\Delta s_{\text{blank}} = \sum_{n \text{ inner}} k \cdot u_n
+$$
+
+This is the bonus of section 2. The blank term is the same in both layouts. It fills one more entry per
+row of the output weight, so no tensor changes size. What is left is to compute $u_n$.
 
 ## 4. Layout "trie"
 
@@ -233,7 +252,10 @@ flowchart TD
     W[names] --> TK[split into pieces]
     TK --> CH{"empty list or<br/>unknown token?"}
     CH -->|yes| X1[stop with an error]
-    CH -->|no| TR[build the trie]
+    CH -->|no| VA{"--variants?"}
+    VA -->|yes| LV["add each name with a small<br/>first letter, split again"]
+    VA -->|no| TR[build the trie]
+    LV --> TR
     M[original decoder ONNX] --> FT["walk the graph from Gather,<br/>LSTM and MatMul nodes"]
     FT --> OK{"expected graph, and<br/>not compiled before?"}
     OK -->|no| X2[stop with an error]
@@ -246,21 +268,27 @@ flowchart TD
     RD --> WD
     WD --> WR["write the tensors, the state size<br/>and a mark that the model is compiled"]
     WR --> OUT[compiled decoder ONNX]
+    WR --> CM["capitals map<br/>(JSON, not in the weights)"]
 ```
 
 1. Split every name into pieces. Stop if the list is empty or a name contains an unknown token. Warn
    if a name is a single piece, because then only $b_1$ can help it.
-2. Build the trie and pick the layout.
-3. Find the tensors by following the data flow. The embedding is the table of the only Gather node.
+2. With `--variants`, also split every name with its first letter in lower case. The pieces can be
+   completely different: "ClickHouse" starts with `_C li ck` and "clickHouse" with `_cli ck`. Skip a
+   variant that is already on the list or that the model cannot spell. The layouts do not change, because a
+   variant is only one more path in the trie.
+3. Build the trie and pick the layout.
+4. Find the tensors by following the data flow. The embedding is the table of the only Gather node.
    The first LSTM reads the embedding, and the second reads the first. The scores come from a MatMul
    plus bias that follows the only ReLU. The ReLU reads a sum of two such layers: the prediction layer
    follows the second LSTM, and the encoder layer follows a model input. Tensor names are never used,
    because they change with every export.
-4. Check that all tensors are float32 and that their shapes fit together.
-5. Copy the old values into the low corner of larger arrays of zeros, and set the idle gate biases.
-6. Fill in the new weights of the layout and of the joint.
-7. Write the tensors back, and update `hidden_size` and the state shapes. Mark the model as compiled
+5. Check that all tensors are float32 and that their shapes fit together.
+6. Copy the old values into the low corner of larger arrays of zeros, and set the idle gate biases.
+7. Fill in the new weights of the layout and of the joint.
+8. Write the tensors back, and update `hidden_size` and the state shapes. Mark the model as compiled
    in its metadata.
+9. Write the capitals map next to the model. It is only used by `transcribe --fix-case`, on finished text.
 
 ## 8. Worked example
 
@@ -291,7 +319,7 @@ flowchart LR
     class A1,A2,A3,A4 step
 ```
 
-With $b_1 = 0$ and $b = 8$, the model writes "Zerodha" like this:
+With $b_1 = 0$, $b = 8$ and $k = 0$, the model writes "Zerodha" like this:
 
 | Emitted so far | Active node | Boosted pieces | Register slots 0, 1, 2 |
 | --- | --- | --- | --- |
@@ -302,7 +330,8 @@ With $b_1 = 0$ and $b = 8$, the model writes "Zerodha" like this:
 | `_Z er od ha` | 4 | none | `ha`, `od`, `er` |
 
 After `_Z`, both names are still possible, so both next pieces are boosted. After `er`, only "Zerodha"
-is left. If the model writes any other piece, no node is active and the bonus is gone at the next step.
+is left. With $k > 0$, blank also gets $+k$ in the three rows that boost a piece, and nothing after `ha`.
+If the model writes any other piece, no node is active and the bonus is gone at the next step.
 
 **In the "trie" layout** the state grows from 640 to 646. Take node 3 (`od`) after `_Z er od`. The layer 1
 unit of `od` holds $A$, and the unit of node 2 held $A$ after the step before. The input gate of node 3
@@ -371,7 +400,35 @@ flowchart TD
 For comparison, `greedy_decode` can also add the reference bonus in the loop, before it picks the best
 token. The two ways must give the same tokens.
 
-## 11. Verification
+## 11. Why a name is written early
+
+At every frame the decoder chooses between writing a piece and blank. The bonus raises the next piece of a
+name but, with $k = 0$, not blank. So the next piece can win a few frames before it is heard. The rest of the
+sound is still to come, and the decoder writes it again.
+
+This is the clip "We talked about PostgreSQL this morning." with the 20 test names, printed by
+`scripts/evaluate.py trace`. A frame is 80 ms, and an empty cell means that nothing was written:
+
+| Frame | Original | $b = 8$, $k = 0$ | $b = 8$, $k = 5$ |
+| --- | --- | --- | --- |
+| 10 | `_P` | `_P` | `_P` |
+| 12 | `ost` | `ost` | `ost` |
+| 13 |  | `g` | `g` |
+| 15 | `g` | `re` | `re` |
+| 17 | `re` | `S` | `S` |
+| 18 | `S` | `Q` |  |
+| 19 |  | `L` | `Q` |
+| 20 |  | `_S` | `L` |
+| 22 | `Q` | `Q` |  |
+| 24 | `L` | `L` |  |
+| 27 | `_this` | `_this` | `_this` |
+
+With $k = 0$ the name is finished on frame 19, 5 frames before the original. The model then hears the end of
+the name and writes "SQL" a second time. With $k = 5$ the last two pieces come one frame later, and
+nothing is repeated. The price is that a last piece with weak sound can lose to blank, as when "Groww"
+becomes "Grow".
+
+## 12. Verification
 
 `hotword-compiler verify` draws a random token sequence that follows a hotword path most of the time and
 sometimes jumps to a random token. It feeds the sequence to both models with random encoder frames. At
@@ -381,5 +438,6 @@ $$
 \max_{t} \left| s^{\text{compiled}}_t - s^{\text{original}}_t - \text{bonus}(t) \right| < 0.001
 $$
 
-NaN and infinite scores are an error. The tests also compile with $b = 7.5$ and compare with $b = 8$. The
-verifier must then report a difference of about 0.5, which shows that it can fail.
+The blank is one of these scores. NaN and infinite scores are an error. The tests also compile with a boost
+or a blank boost that is wrong by 0.5. The verifier must then report a difference of about 0.5, which shows
+that it can fail.

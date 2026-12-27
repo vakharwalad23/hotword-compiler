@@ -8,13 +8,14 @@ import pytest
 
 from hotword_compiler.decode import Decoder
 from hotword_compiler.layouts import Layout, compile_model
-from hotword_compiler.tokens import load_tokenizer, words_to_pieces
+from hotword_compiler.tokens import load_tokenizer, lower_case_variants, words_to_pieces
 from hotword_compiler.trie import Boosts, Trie, reference_bonus
 from hotword_compiler.verify import TOLERANCE, largest_difference, random_history
 
 MODELS = Path(__file__).resolve().parent.parent / "models"
 DECODER = MODELS / "decoder_joint-model.onnx"
 SYLLABLES = ["bha", "dra", "gar", "jai", "kot", "lam", "nag", "pur", "shi", "tha", "vad", "zer"]
+BOOSTS = Boosts(follow=8.0, blank=3.0)
 
 pytestmark = [
     pytest.mark.model,
@@ -22,36 +23,41 @@ pytestmark = [
 ]
 
 
-def made_up_trie(names: int) -> Trie:
+def made_up_trie(names: int, variants: bool) -> Trie:
     rng = np.random.default_rng(0)
     words: set[str] = set()
     while len(words) < names:
         words.add("".join(rng.choice(SYLLABLES, size=rng.integers(2, 5))).capitalize())
-    pieces = words_to_pieces(load_tokenizer(MODELS / "tokenizer.json"), sorted(words))
-    return Trie(pieces.values())
+    tokenizer = load_tokenizer(MODELS / "tokenizer.json")
+    pieces = words_to_pieces(tokenizer, sorted(words))
+    extra = lower_case_variants(tokenizer, pieces) if variants else {}
+    return Trie([*pieces.values(), *extra.values()])
 
 
-def difference(layout: Layout, names: int, boost: float) -> float:
-    trie = made_up_trie(names)
+def difference(layout: Layout, trie: Trie, compiled_boosts: Boosts = BOOSTS) -> float:
     original = Decoder(DECODER)
-    compiled = compile_model(onnx.load(DECODER), trie, Boosts(follow=boost), layout, 96)
+    compiled = compile_model(onnx.load(DECODER), trie, compiled_boosts, layout, 96)
     return largest_difference(
         original,
         Decoder(compiled.SerializeToString()),
-        lambda history: reference_bonus(trie, history, Boosts(), original.blank + 1),
+        lambda history: reference_bonus(trie, history, BOOSTS, original.blank + 1),
         random_history(trie, original.blank, 1000),
     )
 
 
+@pytest.mark.parametrize("variants", [True, False], ids=["variants", "no-variants"])
 @pytest.mark.parametrize("names", [20, 200])
 @pytest.mark.parametrize("layout", ["trie", "register"])
-def test_scores_match_the_reference(layout: Layout, names: int) -> None:
-    assert difference(layout, names, boost=8.0) < TOLERANCE
+def test_scores_match_the_reference(layout: Layout, names: int, variants: bool) -> None:
+    assert difference(layout, made_up_trie(names, variants)) < TOLERANCE
 
 
+@pytest.mark.parametrize(
+    "wrong", [Boosts(follow=7.5, blank=3.0), Boosts(follow=8.0, blank=2.5)], ids=["main", "blank"]
+)
 @pytest.mark.parametrize("layout", ["trie", "register"])
-def test_checker_sees_a_wrong_boost(layout: Layout) -> None:
-    assert difference(layout, 20, boost=7.5) == pytest.approx(0.5, abs=0.01)
+def test_checker_sees_a_wrong_boost(layout: Layout, wrong: Boosts) -> None:
+    assert difference(layout, made_up_trie(20, True), wrong) == pytest.approx(0.5, abs=0.01)
 
 
 def test_tokenizer_matches_the_exported_vocabulary() -> None:
