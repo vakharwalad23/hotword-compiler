@@ -76,15 +76,17 @@ class Decoder:
 
 @dataclass(frozen=True)
 class Transcript:
-    """Emitted tokens and the number of decoder steps they took."""
+    """Emitted tokens, the frame each was written on, and the number of decoder steps."""
 
     tokens: list[int]
+    frames: list[int]
     steps: int
 
 
 def greedy_decode(decoder: Decoder, frames: FloatArray, bias: Bias | None = None) -> Transcript:
     """Decode encoder frames, optionally adding a bias that depends on the tokens so far."""
     tokens: list[int] = []
+    written: list[int] = []
     blank = decoder.blank
     state, last = decoder.initial_state(), blank
     bonus = bias(tokens) if bias else 0.0
@@ -96,6 +98,7 @@ def greedy_decode(decoder: Decoder, frames: FloatArray, bias: Bias | None = None
         duration = int(np.argmax(scores[blank + 1 :]))
         if token != blank:
             tokens.append(token)
+            written.append(time)
             state, last = next_state, token
             symbols += 1
             bonus = bias(tokens) if bias else 0.0
@@ -104,7 +107,7 @@ def greedy_decode(decoder: Decoder, frames: FloatArray, bias: Bias | None = None
         if duration:
             time += duration
             symbols = 0
-    return Transcript(tokens, steps)
+    return Transcript(tokens, written, steps)
 
 
 def read_wav(path: Path) -> FloatArray:

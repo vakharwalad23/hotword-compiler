@@ -36,7 +36,8 @@ def frames(count: int) -> np.ndarray:
 
 def test_blank_keeps_the_state_and_always_moves() -> None:
     decoder = ScriptedDecoder([(1, 0), (BLANK, 0), (2, 2)])
-    assert greedy_decode(decoder, frames(3)).tokens == [1, 2]
+    transcript = greedy_decode(decoder, frames(3))
+    assert (transcript.tokens, transcript.frames) == ([1, 2], [0, 1])
     assert decoder.seen == [(0, BLANK, 0), (0, 1, 1), (1, 1, 1)]
 
 
