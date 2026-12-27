@@ -1,201 +1,136 @@
 """Compare the original model, bias in the decoding loop and compiled models on the same audio."""
 
 import argparse
-import io
-import re
-import subprocess
 import time
-from collections.abc import Sequence
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
-from statistics import median
+from statistics import mean, median
 
-import jiwer
 import onnx
-import pyarrow.parquet as pq
-import soundfile
-from huggingface_hub import hf_hub_download
+from clips import (
+    NEW_NAMES,
+    TEST_NAMES,
+    TUNING_NAMES,
+    Clip,
+    local_clips,
+    longer_list,
+    look_alike_clips,
+    name_clips,
+    ordinary_clips,
+)
+from scores import count_names, deletions, last_piece_frame, word_error_rate
 from tokenizers import CompiledTokenizer
 
-from hotword_compiler.decode import Decoder, Encoder, greedy_decode, read_wav
+from hotword_compiler.capitals import capitals_map, fix_capitals
+from hotword_compiler.decode import Bias, Decoder, Encoder, Transcript, greedy_decode
 from hotword_compiler.layouts import Layout, compile_model, default_code_size
-from hotword_compiler.tokens import load_tokenizer, words_to_pieces
+from hotword_compiler.tokens import load_tokenizer, lower_case_variants, words_to_pieces
 from hotword_compiler.trie import Boosts, FloatArray, Trie, reference_bonus
 
-ROOT = Path(__file__).resolve().parent.parent
-MODELS, DATA, OUTPUTS = ROOT / "models", ROOT / "data", ROOT / "outputs"
+MODELS = Path(__file__).resolve().parent.parent / "models"
 ORIGINAL = MODELS / "decoder_joint-model.onnx"
+LAYOUTS: tuple[Layout, ...] = ("trie", "register")
 
-SPEECH_REPO = "hf-internal-testing/librispeech_asr_dummy"
-SPEECH_REVISION = "5be91486e11a2d616f4ec5db8d3fd248585ac07a"
-SPEECH_FILE = "clean/validation-00000-of-00001.parquet"
-
-VOICE = "Rishi"
-SENTENCES = (
-    "We talked about {} this morning.",
-    "Can you send me the notes on {} before lunch?",
-    "{} is the first item on the list.",
-)
-TEST_NAMES = (
-    *("Zerodha", "Bhavnagar", "Qwen", "Razorpay", "Nykaa", "Groww", "Swiggy", "Vadodara"),
-    *("Coimbatore", "Thiruvananthapuram", "Kolhapur", "Ujjain", "Jamshedpur", "Meesho"),
-    *("Kubernetes", "PostgreSQL", "Supabase", "Vercel", "Mistral", "Grafana"),
-)
-TUNING_NAMES = (
-    *("Zomato", "Paytm", "Flipkart", "Rajkot", "Visakhapatnam", "Gorakhpur"),
-    *("Terraform", "Redis", "Cloudflare", "Hasura"),
-)
-DEFAULT_BOOSTS = Boosts()
+TRACED = "PostgreSQL"
 TUNING_BOOSTS = (2.0, 4.0, 6.0, 8.0, 10.0, 12.0)
-
-NAME_COLUMNS = ("Names correct (strict)", "Names correct (loose)")
-
-# Made-up place names that lengthen the list without touching the test names.
-PREFIXES = (
-    *("Aman", "Badri", "Chandra", "Dev", "Durga", "Fateh", "Ganga", "Gopal", "Hari", "Indra"),
-    *("Jagat", "Jai", "Kali", "Kanak", "Kesar", "Lakshmi", "Madan", "Mahi", "Mangal", "Moti"),
-    *("Nanda", "Narayan", "Nila", "Padma", "Pratap", "Raghu", "Raja", "Ram", "Ratan", "Rudra"),
-    *("Sagar", "Shanti", "Shiv", "Sita", "Soma", "Sultan", "Surya", "Tara", "Uday", "Vijay"),
+TUNING_BLANKS = (0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0)
+COSTS: tuple[tuple[int, Layout], ...] = (
+    *((count, layout) for count in (20, 200) for layout in LAYOUTS),
+    (1000, "register"),
 )
-SUFFIXES = (
-    *("nagar", "pur", "garh", "abad", "ganj", "wadi", "kot", "gaon", "palli", "puram", "khed"),
-    *("ghat", "tal", "sar", "halli", "guda", "vihar", "bagh", "mandi", "patnam", "dih", "khurd"),
-    *("pet", "wara", "kheda"),
-)
-
-SYSTEMS: tuple[tuple[int, tuple[Layout, ...]], ...] = (
-    (20, ("trie", "register")),
-    (200, ("trie", "register")),
-    (1000, ("register",)),
+NAME_COLUMNS = (
+    *("Strict correct", "Exact capitals", "Exact with --fix-case", "Repeats"),
+    *("Early by, mean", "Early by, largest"),
 )
 
 
 @dataclass(frozen=True)
-class Clip:
-    """Encoder frames of one recording and the text that was spoken."""
+class Setting:
+    """What a hotword list is compiled with."""
 
-    frames: FloatArray
-    text: str
+    variants: bool
+    boosts: Boosts
+
+
+# The default is 0, because the tuning names gave no repeats; 5 shows what the option does.
+BLANK = 5.0
+SETTINGS = {
+    "v0.1": Setting(False, Boosts(blank=0)),
+    "variants only": Setting(True, Boosts(blank=0)),
+    "blank bonus only": Setting(False, Boosts(blank=BLANK)),
+    "both": Setting(True, Boosts(blank=BLANK)),
+}
 
 
 @dataclass(frozen=True)
 class Result:
     """What one system wrote for each clip, and how long a step took."""
 
-    tokens: list[list[int]]
+    transcripts: list[Transcript]
     texts: list[str]
     step_ms: float
 
+    @property
+    def tokens(self) -> list[list[int]]:
+        """Return the tokens of each clip."""
+        return [transcript.tokens for transcript in self.transcripts]
 
-@dataclass(frozen=True)
-class System:
-    """A decoder, with bias in the loop if a trie is given."""
 
+@dataclass
+class Bench:
+    """The model files, and a count of the clips where a compiled model and the loop disagree."""
+
+    encoder: Encoder
+    tokenizer: CompiledTokenizer
     decoder: Decoder
-    trie: Trie | None = None
-    boosts: Boosts = DEFAULT_BOOSTS
+    model: onnx.ModelProto
+    compared: int = field(default=0, init=False)
+    disagreements: int = field(default=0, init=False)
 
-    def bonus(self, history: Sequence[int]) -> FloatArray:
-        """Return the bias for the next token."""
-        assert self.trie is not None
-        return reference_bonus(self.trie, history, self.boosts, self.decoder.blank + 1)
+    def trie(self, names: Sequence[str], variants: bool) -> Trie:
+        """Build the trie of a list."""
+        pieces = words_to_pieces(self.tokenizer, names)
+        extra = lower_case_variants(self.tokenizer, pieces) if variants else {}
+        return Trie([*pieces.values(), *extra.values()])
 
-    def run(self, clips: Sequence[Clip], tokenizer: CompiledTokenizer) -> Result:
+    def original(self, clips: Sequence[Clip]) -> Result:
+        """Decode with the original model."""
+        return self.decode(self.decoder, clips)
+
+    def loop(self, names: Sequence[str], setting: Setting, clips: Sequence[Clip]) -> Result:
+        """Decode with the original model and the bias in the loop."""
+        trie = self.trie(names, setting.variants)
+
+        def bias(history: Sequence[int]) -> FloatArray:
+            return reference_bonus(trie, history, setting.boosts, self.decoder.blank + 1)
+
+        return self.decode(self.decoder, clips, bias)
+
+    def checked(self, names: Sequence[str], setting: Setting, clips: Sequence[Clip]) -> Result:
+        """Decode with the loop, and count the clips that a compiled model writes differently."""
+        loop = self.loop(names, setting, clips)
+        for layout in LAYOUTS:
+            compiled = self.decode(Decoder(self.compiled(names, setting, layout)), clips)
+            self.compared += len(clips)
+            self.disagreements += changed(loop.tokens, compiled.tokens)
+        return loop
+
+    def compiled(self, names: Sequence[str], setting: Setting, layout: Layout) -> bytes:
+        """Compile a list."""
+        trie, size = self.trie(names, setting.variants), default_code_size(len(names))
+        return compile_model(self.model, trie, setting.boosts, layout, size).SerializeToString()
+
+    def decode(self, decoder: Decoder, clips: Sequence[Clip], bias: Bias | None = None) -> Result:
         """Decode every clip."""
-        bias = self.bonus if self.trie else None
-        tokens, step_ms = [], []
+        transcripts, step_ms = [], []
         for clip in clips:
             start = time.perf_counter()
-            transcript = greedy_decode(self.decoder, clip.frames, bias)
-            step_ms.append(1000 * (time.perf_counter() - start) / transcript.steps)
-            tokens.append(transcript.tokens)
+            transcripts.append(greedy_decode(decoder, clip.frames, bias))
+            step_ms.append(1000 * (time.perf_counter() - start) / transcripts[-1].steps)
+        texts = [self.tokenizer.decode(t.tokens) for t in transcripts]
         # The median over clips ignores short bursts of other load on the machine.
-        return Result(tokens, [tokenizer.decode(t) for t in tokens], median(step_ms))
-
-
-def longer_list(count: int) -> list[str]:
-    """Extend the test names to a list of the given length."""
-    extra = [prefix + suffix for suffix in SUFFIXES for prefix in PREFIXES]
-    return [*TEST_NAMES, *extra][:count]
-
-
-def spoken_clips(names: Sequence[str], encoder: Encoder) -> list[Clip]:
-    """Speak each name in every sentence with the macOS voice."""
-    folder = DATA / "synthetic" / VOICE
-    folder.mkdir(parents=True, exist_ok=True)
-    texts = {
-        folder / f"{name}-{i}.wav": sentence.format(name)
-        for name in names
-        for i, sentence in enumerate(SENTENCES)
-    }
-    with ThreadPoolExecutor(4) as pool:
-        list(pool.map(speak, texts, texts.values()))
-    return [Clip(encoder(read_wav(path)), text) for path, text in texts.items()]
-
-
-def speak(path: Path, text: str) -> None:
-    """Write one synthetic clip, unless it exists."""
-    if not path.exists():
-        command = ["say", "-v", VOICE, "--data-format=LEI16@16000", "-o", str(path), text]
-        subprocess.run(command, check=True)
-
-
-def ordinary_clips(encoder: Encoder) -> list[Clip]:
-    """Load the 73 LibriSpeech clips."""
-    path = hf_hub_download(
-        SPEECH_REPO, SPEECH_FILE, repo_type="dataset", revision=SPEECH_REVISION, local_dir=DATA
-    )
-    rows = pq.read_table(path, columns=["audio", "text"]).to_pylist()
-    sounds = [soundfile.read(io.BytesIO(row["audio"]["bytes"]), dtype="float32")[0] for row in rows]
-    return [Clip(encoder(s), row["text"]) for s, row in zip(sounds, rows, strict=True)]
-
-
-def local_clips(encoder: Encoder) -> list[Clip]:
-    """Load private recordings listed in data/local/transcripts.txt as `file.wav<TAB>text`."""
-    listing = DATA / "local" / "transcripts.txt"
-    if not listing.exists():
-        return []
-    rows = [r.split("\t", 1) for r in listing.read_text(encoding="utf-8").splitlines() if r.strip()]
-    return [Clip(encoder(read_wav(listing.parent / name)), text.strip()) for name, text in rows]
-
-
-def count_names(
-    names: Sequence[str], clips: Sequence[Clip], texts: Sequence[str]
-) -> tuple[str, str]:
-    """Count the spoken names that are spelled exactly: strict (no repeated part) and loose."""
-    spoken = [
-        (name, clip.text, text)
-        for clip, text in zip(clips, texts, strict=True)
-        for name in names
-        if has_word(name, clip.text)
-    ]
-    loose = [row for row in spoken if has_word(row[0], row[2])]
-    strict = [row for row in loose if not repeats_part(*row)]
-    return f"{len(strict)} of {len(spoken)}", f"{len(loose)} of {len(spoken)}"
-
-
-def repeats_part(name: str, spoken: str, text: str) -> bool:
-    """Tell whether the name is followed by a part of itself that was not spoken there."""
-    following = rf"(?<!\w){re.escape(name)}\W+(\w+)"
-    expected = [word.lower() for word in re.findall(following, spoken)]
-    found = [word.lower() for word in re.findall(following, text)]
-    return any(word in name.lower() and word not in expected for word in found)
-
-
-def has_word(word: str, text: str) -> bool:
-    """Tell whether a text contains a word on its own."""
-    return re.search(rf"(?<!\w){re.escape(word)}(?!\w)", text) is not None
-
-
-def word_error_rate(clips: Sequence[Clip], texts: Sequence[str]) -> float:
-    """Return WER in percent, ignoring case and punctuation."""
-    return 100 * jiwer.wer([plain(c.text) for c in clips], [plain(t) for t in texts])
-
-
-def plain(text: str) -> str:
-    """Keep lower-case words and apostrophes."""
-    return " ".join(re.sub(r"[^\w' ]", " ", text.lower()).split())
+        return Result(transcripts, texts, median(step_ms))
 
 
 def changed(before: Sequence[object], after: Sequence[object]) -> int:
@@ -203,99 +138,179 @@ def changed(before: Sequence[object], after: Sequence[object]) -> int:
     return sum(a != b for a, b in zip(before, after, strict=True))
 
 
+def print_header(title: str, *columns: str) -> None:
+    """Start a Markdown table."""
+    print(f"\n{title}\n")
+    print_row(*columns)
+    print_row(*["---"] * len(columns))
+
+
 def print_row(*cells: object) -> None:
     """Print one Markdown table row."""
     print("|", " | ".join(map(str, cells)), "|", flush=True)
 
 
-def tune(encoder: Encoder, tokenizer: CompiledTokenizer) -> None:
-    """Show how the boost trades names for ordinary text on the tuning names."""
-    names, ordinary = spoken_clips(TUNING_NAMES, encoder), ordinary_clips(encoder)
-    decoder = Decoder(ORIGINAL)
-    trie = Trie(words_to_pieces(tokenizer, TUNING_NAMES).values())
-    systems = {f"{b:g}": System(decoder, trie, Boosts(follow=b)) for b in TUNING_BOOSTS}
-    before = System(decoder).run(ordinary, tokenizer).texts
-    print_row("Boost b", *NAME_COLUMNS, "Ordinary texts changed")
-    print_row(*["---"] * 4)
-    for label, system in {"none": System(decoder), **systems}.items():
-        spelled = count_names(TUNING_NAMES, names, system.run(names, tokenizer).texts)
-        print_row(label, *spelled, changed(before, system.run(ordinary, tokenizer).texts))
+def name_cells(
+    bench: Bench, names: Sequence[str], clips: Sequence[Clip], before: Result, after: Result
+) -> list[str]:
+    """Fill the columns that describe the names in one result."""
+    spoken = [clip.text for clip in clips]
+    capitals, _ = capitals_map(names)
+    counts = count_names(names, spoken, after.texts)
+    fixed = count_names(names, spoken, [fix_capitals(text, capitals) for text in after.texts])
+    early = frames_early(bench, names, clips, before, after)
+    return [
+        f"{counts.strict} of {counts.spoken}",
+        *(str(count) for count in (counts.exact, fixed.exact, counts.repeats)),
+        *((f"{mean(early):.1f}", str(max(early))) if early else ("-", "-")),
+    ]
 
 
-def compare(encoder: Encoder, tokenizer: CompiledTokenizer) -> int:
-    """Print the results and count the clips where a compiled model and the loop disagree."""
-    groups = {"names": spoken_clips(TEST_NAMES, encoder), "ordinary": ordinary_clips(encoder)}
-    if local := local_clips(encoder):
-        groups["local"] = local
-    original = Decoder(ORIGINAL)
-
-    def run(system: System) -> dict[str, Result]:
-        return {name: system.run(clips, tokenizer) for name, clips in groups.items()}
-
-    before = run(System(original))
-    results = {"original": (before, ORIGINAL, original.state_size)}
-    disagreements = 0
-    for count, layouts in SYSTEMS:
-        trie = Trie(words_to_pieces(tokenizer, longer_list(count)).values())
-        loop = run(System(original, trie))
-        results[f"loop, {count} names"] = (loop, ORIGINAL, original.state_size)
-        for layout in layouts:
-            path = OUTPUTS / f"decoder_joint-{layout}-{count}.onnx"
-            size = default_code_size(count)
-            onnx.save(compile_model(onnx.load(ORIGINAL), trie, DEFAULT_BOOSTS, layout, size), path)
-            decoder = Decoder(path)
-            compiled = run(System(decoder))
-            results[f"{layout}, {count} names"] = (compiled, path, decoder.state_size)
-            disagreements += sum(changed(loop[g].tokens, compiled[g].tokens) for g in groups)
-
-    print_row(
-        *("System", *NAME_COLUMNS, "WER % names", "WER % ordinary", "Ordinary texts changed"),
-        *("ms per step", "MB", "State size"),
-    )
-    print_row(*["---"] * 9)
-    for label, (result, path, state) in results.items():
-        ordinary = result["ordinary"]
-        print_row(
-            label,
-            *count_names(TEST_NAMES, groups["names"], result["names"].texts),
-            f"{word_error_rate(groups['names'], result['names'].texts):.2f}",
-            f"{word_error_rate(groups['ordinary'], ordinary.texts):.2f}",
-            f"{changed(before['ordinary'].texts, ordinary.texts)} of {len(ordinary.texts)}",
-            f"{ordinary.step_ms:.2f}",
-            f"{path.stat().st_size / 1e6:.1f}",
-            state,
-        )
-    if local:
-        print_local(local, {label: result["local"] for label, (result, _, _) in results.items()})
-    total = sum(len(clips) for clips in groups.values())
-    print(f"\nClips where a compiled model and the loop disagree: {disagreements} ({total} clips)")
-    return disagreements
+def frames_early(
+    bench: Bench, names: Sequence[str], clips: Sequence[Clip], before: Result, after: Result
+) -> list[int]:
+    """Measure how much earlier each name is finished, where both results spell it."""
+    early = []
+    for clip, *pair in zip(clips, before.transcripts, after.transcripts, strict=True):
+        for name in (name for name in names if name in clip.text):
+            old, new = (last_piece_frame(name, transcript, bench.tokenizer) for transcript in pair)
+            if old is not None and new is not None:
+                early.append(old - new)
+    return early
 
 
-def print_local(clips: Sequence[Clip], results: dict[str, Result]) -> None:
-    """Print the results on private recordings."""
-    print("\nLocal recordings\n")
-    print_row("System", *NAME_COLUMNS, "WER %", "Texts changed")
-    print_row(*["---"] * 5)
-    for label, result in results.items():
-        spelled = count_names(TEST_NAMES, clips, result.texts)
-        errors = word_error_rate(clips, result.texts)
-        differing = changed(results["original"].texts, result.texts)
-        print_row(label, *spelled, f"{errors:.2f}", differing)
+def tune(bench: Bench) -> None:
+    """Show what each boost and each blank boost does on the tuning names."""
+    clips, ordinary = name_clips(TUNING_NAMES, bench.encoder), ordinary_clips(bench.encoder)
+    before, before_ordinary = bench.original(clips), bench.original(ordinary)
+
+    def row(label: str, setting: Setting) -> None:
+        after = bench.loop(TUNING_NAMES, setting, clips)
+        texts = bench.loop(TUNING_NAMES, setting, ordinary).texts
+        cells = name_cells(bench, TUNING_NAMES, clips, before, after)
+        print_row(label, *cells, changed(before_ordinary.texts, texts))
+
+    columns = (*NAME_COLUMNS, "Ordinary texts changed")
+    print_header("Boost, without variants and blank bonus", "Boost b", *columns)
+    print_row("none", *name_cells(bench, TUNING_NAMES, clips, before, before), 0)
+    for boost in TUNING_BOOSTS:
+        row(f"{boost:g}", Setting(False, Boosts(follow=boost, blank=0)))
+    print_header("Blank boost, with variants", "Blank boost", *columns)
+    for blank in TUNING_BLANKS:
+        row(f"{blank:g}", Setting(True, Boosts(blank=blank)))
+
+
+def compare_names(bench: Bench) -> None:
+    """Compare the settings on the test names, the new names and private recordings."""
+    for title, names, clips in (
+        ("Test names", TEST_NAMES, name_clips(TEST_NAMES, bench.encoder)),
+        ("New names", NEW_NAMES, name_clips(NEW_NAMES, bench.encoder)),
+        ("Local recordings", TEST_NAMES, local_clips(bench.encoder)),
+    ):
+        if not clips:
+            print(f"\n{title}: none in data/local/")
+            continue
+        spoken = [clip.text for clip in clips]
+        before = bench.original(clips)
+        print_header(title, "Setting", *NAME_COLUMNS, "WER %")
+        for label, setting in (("original", None), *SETTINGS.items()):
+            after = bench.checked(names, setting, clips) if setting else before
+            cells = name_cells(bench, names, clips, before, after)
+            print_row(label, *cells, f"{word_error_rate(spoken, after.texts):.2f}")
+
+
+def compare_speech(bench: Bench) -> None:
+    """Compare the settings on ordinary speech and on look-alike phrases."""
+    clips = ordinary_clips(bench.encoder)
+    spoken = [clip.text for clip in clips]
+    before = bench.original(clips)
+    columns = ("Names", "Setting", "WER %", "Deletions", "Texts changed")
+    print_header("Ordinary speech", *columns)
+
+    def row(count: int, label: str, after: Result) -> None:
+        errors = f"{word_error_rate(spoken, after.texts):.2f}", deletions(spoken, after.texts)
+        print_row(count, label, *errors, f"{changed(before.texts, after.texts)} of {len(clips)}")
+
+    row(0, "original", before)
+    for count in (20, 200):
+        for label, setting in SETTINGS.items():
+            row(count, label, bench.checked(longer_list(count), setting, clips))
+
+    phrases = look_alike_clips(bench.encoder)
+    before = bench.original(phrases)
+    names = [*TEST_NAMES, *NEW_NAMES]
+    print_header(f"Look-alike phrases, {len(names)} names", "Setting", "Changed", "Before -> after")
+    for label, setting in SETTINGS.items():
+        after = bench.checked(names, setting, phrases)
+        pairs = zip(before.texts, after.texts, strict=True)
+        differing = [f"{old} -> {new}" for old, new in pairs if old != new]
+        print_row(label, f"{len(differing)} of {len(phrases)}", "<br>".join(differing))
+
+
+def compare_cost(bench: Bench) -> None:
+    """Measure the time per step and the size of compiled models with the default settings."""
+    clips = ordinary_clips(bench.encoder)
+    setting = SETTINGS["variants only"]
+    print_header("Cost", "System", "ms per step", "MB", "State size")
+    megabytes = f"{ORIGINAL.stat().st_size / 1e6:.1f}"
+    before = bench.original(clips)
+    print_row("original", f"{before.step_ms:.2f}", megabytes, bench.decoder.state_size)
+    for count, layout in COSTS:
+        model = bench.compiled(longer_list(count), setting, layout)
+        decoder = Decoder(model)
+        result = bench.decode(decoder, clips)
+        megabytes = f"{len(model) / 1e6:.1f}"
+        label = f"{layout}, {count} names"
+        print_row(label, f"{result.step_ms:.2f}", megabytes, decoder.state_size)
+
+
+def trace(bench: Bench) -> None:
+    """Show frame by frame when each setting writes the pieces of one clip."""
+    clips = name_clips([TRACED], bench.encoder)[:1]
+    results = {"original": bench.original(clips)}
+    for label in ("variants only", "both"):
+        results[label] = bench.loop(TEST_NAMES, SETTINGS[label], clips)
+    print_header(clips[0].text, "Frame", *results)
+    written = [pieces_by_frame(bench, result.transcripts[0]) for result in results.values()]
+    for frame in sorted(set().union(*written)):
+        print_row(frame, *(pieces.get(frame, "") for pieces in written))
+
+
+def pieces_by_frame(bench: Bench, transcript: Transcript) -> dict[int, str]:
+    """Join the pieces that were written on each frame."""
+    pieces: dict[int, str] = {}
+    for frame, token in zip(transcript.frames, transcript.tokens, strict=True):
+        piece = (bench.tokenizer.id_to_token(token) or "").replace("\u2581", "_")
+        pieces[frame] = f"{pieces.get(frame, '')} `{piece}`".strip()
+    return pieces
+
+
+PARTS: dict[str, Callable[[Bench], None]] = {
+    "tune": tune,
+    "names": compare_names,
+    "speech": compare_speech,
+    "cost": compare_cost,
+    "trace": trace,
+}
 
 
 def main() -> int:
-    """Run the comparison, or the boost sweep on the tuning names."""
+    """Run the chosen parts of the evaluation."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tune", action="store_true", help="sweep the boost on the tuning names")
+    parser.add_argument("parts", nargs="+", choices=PARTS, help="tables to print")
     args = parser.parse_args()
-    OUTPUTS.mkdir(exist_ok=True)
-    encoder = Encoder(MODELS / "nemo128.onnx", MODELS / "encoder-model.int8.onnx")
-    tokenizer = load_tokenizer(MODELS / "tokenizer.json")
-    if args.tune:
-        tune(encoder, tokenizer)
-        return 0
-    return min(compare(encoder, tokenizer), 1)
+    bench = Bench(
+        Encoder(MODELS / "nemo128.onnx", MODELS / "encoder-model.int8.onnx"),
+        load_tokenizer(MODELS / "tokenizer.json"),
+        Decoder(ORIGINAL),
+        onnx.load(ORIGINAL),
+    )
+    for part in args.parts:
+        PARTS[part](bench)
+    if bench.compared:
+        found = f"{bench.disagreements} of {bench.compared}"
+        print(f"\nClips where a compiled model and the loop disagree: {found}")
+    return min(bench.disagreements, 1)
 
 
 if __name__ == "__main__":
