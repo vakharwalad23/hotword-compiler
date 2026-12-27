@@ -35,7 +35,10 @@ def _add_hotword_options(parser: argparse.ArgumentParser) -> None:
         "--blank-boost", type=float, default=Boosts.blank, help="bonus for blank inside a name"
     )
     parser.add_argument(
-        "--no-variants", action="store_true", help="do not add names with a small first letter"
+        "--variants",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="also add each name with a small first letter",
     )
 
 
@@ -89,7 +92,7 @@ def _read_hotwords(args: argparse.Namespace) -> tuple[dict[str, list[int]], dict
         words += args.words_file.read_text(encoding="utf-8").splitlines()
     tokenizer = load_tokenizer(args.models_dir / "tokenizer.json")
     names = words_to_pieces(tokenizer, words)
-    return names, {} if args.no_variants else lower_case_variants(tokenizer, names)
+    return names, lower_case_variants(tokenizer, names) if args.variants else {}
 
 
 def _compile(args: argparse.Namespace) -> int:

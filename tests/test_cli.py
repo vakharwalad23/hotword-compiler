@@ -42,17 +42,18 @@ def test_missing_model_fails(tmp_path: Path) -> None:
     assert run("compile", tmp_path, "abc") == 2
 
 
-def test_variants_are_on_unless_turned_off(
+def test_variants_are_off_unless_turned_on(
     tiny_dir: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     out = str(tiny_dir / "compiled.onnx")
-    assert run("compile", tiny_dir, "Abc", "-o", out) == 0
+    assert run("compile", tiny_dir, "Abc", "-o", out, "--variants") == 0
     assert "names 1, lower-case variants 1, trie nodes 6" in capsys.readouterr().out
-    assert run("verify", tiny_dir, "Abc", "--compiled", out) == 0
-    assert run("verify", tiny_dir, "Abc", "--compiled", out, "--no-variants") == 1
-    assert run("compile", tiny_dir, "Abc", "-o", out, "--no-variants") == 0
-    assert "names 1, lower-case variants 0, trie nodes 4" in capsys.readouterr().out
-    assert run("verify", tiny_dir, "Abc", "--compiled", out, "--no-variants") == 0
+    assert run("verify", tiny_dir, "Abc", "--compiled", out, "--variants") == 0
+    assert run("verify", tiny_dir, "Abc", "--compiled", out) == 1
+    for extra in ([], ["--no-variants"]):
+        assert run("compile", tiny_dir, "Abc", "-o", out, *extra) == 0
+        assert "names 1, lower-case variants 0, trie nodes 4" in capsys.readouterr().out
+        assert run("verify", tiny_dir, "Abc", "--compiled", out, *extra) == 0
 
 
 def test_blank_boost_reaches_the_model(tiny_dir: Path) -> None:
