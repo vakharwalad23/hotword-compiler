@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -67,3 +68,20 @@ def test_blank_boost_out_of_range_is_refused(
 ) -> None:
     assert run("compile", tiny_dir, "abc", f"--blank-boost={value}") == 2
     assert "blank boost" in capsys.readouterr().err
+
+
+def test_compile_writes_the_capitals_next_to_the_model(
+    tiny_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tiny_dir / "compiled.onnx"
+    assert run("compile", tiny_dir, "abC", "bcA", "BCa", "-o", str(out)) == 0
+    written = json.loads((tiny_dir / "compiled.capitals.json").read_text())
+    assert written == {"abc": "abC"}
+    assert "warning: bcA, BCa differ only in capitals" in capsys.readouterr().err
+
+
+def test_fix_case_needs_the_capitals_file(
+    tiny_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run("transcribe", tiny_dir, "clip.wav", "--fix-case") == 2
+    assert "decoder_joint-model.capitals.json" in capsys.readouterr().err

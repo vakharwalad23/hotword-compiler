@@ -1,11 +1,14 @@
 """Command line: compile, verify and transcribe."""
 
 import argparse
+import json
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 import onnx
 
+from hotword_compiler.capitals import capitals_map, fix_capitals
 from hotword_compiler.decode import Decoder, Encoder, greedy_decode, read_wav
 from hotword_compiler.graph import find_tensors
 from hotword_compiler.layouts import compile_model, default_code_size, smaller_layout
@@ -61,6 +64,9 @@ def _parser() -> argparse.ArgumentParser:
     listen = commands.add_parser("transcribe", parents=[common], help="transcribe WAV files")
     listen.add_argument("audio", nargs="+", type=Path, help="16 kHz mono 16-bit WAV file")
     listen.add_argument("--decoder", type=Path, help="decoder to use, original or compiled")
+    listen.add_argument(
+        "--fix-case", action="store_true", help="restore capitals with the file next to the decoder"
+    )
     listen.set_defaults(run=_transcribe)
     return parser
 
@@ -69,6 +75,11 @@ def _decoder_path(args: argparse.Namespace) -> Path:
     """Return the decoder the user named, or the downloaded one."""
     path: Path = args.decoder or args.models_dir / "decoder_joint-model.onnx"
     return path
+
+
+def _capitals_path(decoder: Path) -> Path:
+    """Return the capitals file that belongs to a decoder."""
+    return decoder.with_suffix(".capitals.json")
 
 
 def _read_hotwords(args: argparse.Namespace) -> tuple[dict[str, list[int]], dict[str, list[int]]]:
@@ -95,14 +106,24 @@ def _compile(args: argparse.Namespace) -> int:
     compiled = compile_model(original, trie, boosts, layout, code_size)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     onnx.save(compiled, args.output)
+    _write_capitals(names, _capitals_path(args.output))
 
     print(
         f"names {len(names)}, lower-case variants {len(variants)}, "
         f"trie nodes {len(trie)}, layout {layout}"
     )
     _print_shapes(original, compiled)
-    print(f"wrote {args.output}")
+    print(f"wrote {args.output} and {_capitals_path(args.output)}")
     return 0
+
+
+def _write_capitals(names: Iterable[str], path: Path) -> None:
+    """Save the right spelling of each name, without names that cannot be told apart."""
+    capitals, clashes = capitals_map(names)
+    for clash in clashes:
+        listed = ", ".join(clash)
+        print(f"warning: {listed} differ only in capitals; --fix-case skips them", file=sys.stderr)
+    path.write_text(json.dumps(capitals, indent=2) + "\n", encoding="utf-8")
 
 
 def _print_shapes(original: onnx.ModelProto, compiled: onnx.ModelProto) -> None:
@@ -134,11 +155,15 @@ def _verify(args: argparse.Namespace) -> int:
 
 def _transcribe(args: argparse.Namespace) -> int:
     """Print the text of each audio file."""
+    capitals: dict[str, str] = {}
+    if args.fix_case:
+        capitals = json.loads(_capitals_path(_decoder_path(args)).read_text(encoding="utf-8"))
     tokenizer = load_tokenizer(args.models_dir / "tokenizer.json")
     encoder = Encoder(args.models_dir / "nemo128.onnx", args.models_dir / "encoder-model.int8.onnx")
     decoder = Decoder(_decoder_path(args))
     for path in args.audio:
         text = tokenizer.decode(greedy_decode(decoder, encoder(read_wav(path))).tokens)
+        text = fix_capitals(text, capitals)
         print(f"{path}: {text}" if len(args.audio) > 1 else text)
     return 0
 
