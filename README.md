@@ -69,7 +69,7 @@ state size from the model input `input_states_1`.
 
 ## Results
 
-Every table compares the same five settings. "v0.1" is the default: no variants and no blank bonus.
+The tables use these settings. "v0.1" is the default: no variants and no blank bonus.
 "Variants only" is `--variants`, "blank bonus only" is `--blank-boost 5`, and "both" is the two together.
 
 **Neither new option is on by default**, because each one failed its check:
@@ -106,7 +106,7 @@ New names, 20 other names in 60 clips, chosen before the run and used once after
   English). Real speakers will give different numbers. There are no results on private recordings yet.
 - "Strict correct" ignores capitals, and rejects a name with a part of it written again. "Exact capitals" is
   the strict count with the right capitals, which is what v0.1 called strict.
-- "Repeats" counts the clips where a part of the name is written again.
+- "Repeats" counts the clips where the word right after the name is a part of the name and was not spoken.
 - "Early by" is how many frames of 80 ms earlier the last piece of a name is written than in the original
   model, on the clips where both spell it.
 
