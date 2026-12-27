@@ -39,3 +39,16 @@ def test_empty_list_fails(tiny_dir: Path, capsys: pytest.CaptureFixture[str]) ->
 
 def test_missing_model_fails(tmp_path: Path) -> None:
     assert run("compile", tmp_path, "abc") == 2
+
+
+def test_variants_are_on_unless_turned_off(
+    tiny_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = str(tiny_dir / "compiled.onnx")
+    assert run("compile", tiny_dir, "Abc", "-o", out) == 0
+    assert "names 1, lower-case variants 1, trie nodes 6" in capsys.readouterr().out
+    assert run("verify", tiny_dir, "Abc", "--compiled", out) == 0
+    assert run("verify", tiny_dir, "Abc", "--compiled", out, "--no-variants") == 1
+    assert run("compile", tiny_dir, "Abc", "-o", out, "--no-variants") == 0
+    assert "names 1, lower-case variants 0, trie nodes 4" in capsys.readouterr().out
+    assert run("verify", tiny_dir, "Abc", "--compiled", out, "--no-variants") == 0

@@ -9,7 +9,12 @@ import onnx
 from hotword_compiler.decode import Decoder, Encoder, greedy_decode, read_wav
 from hotword_compiler.graph import find_tensors
 from hotword_compiler.layouts import compile_model, default_code_size, smaller_layout
-from hotword_compiler.tokens import HotwordError, load_tokenizer, words_to_pieces
+from hotword_compiler.tokens import (
+    HotwordError,
+    load_tokenizer,
+    lower_case_variants,
+    words_to_pieces,
+)
 from hotword_compiler.trie import Boosts, Trie, reference_bonus
 from hotword_compiler.verify import TOLERANCE, largest_difference, random_history
 
@@ -23,6 +28,9 @@ def _add_hotword_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--words-file", type=Path, help="text file with one hotword per line")
     parser.add_argument("--boost", type=float, default=Boosts.follow, help="bonus b")
     parser.add_argument("--first-boost", type=float, default=Boosts.first, help="bonus b1")
+    parser.add_argument(
+        "--no-variants", action="store_true", help="do not add names with a small first letter"
+    )
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -60,21 +68,23 @@ def _decoder_path(args: argparse.Namespace) -> Path:
     return path
 
 
-def _read_hotwords(args: argparse.Namespace) -> dict[str, list[int]]:
-    """Collect the hotwords from the arguments and the words file."""
+def _read_hotwords(args: argparse.Namespace) -> tuple[dict[str, list[int]], dict[str, list[int]]]:
+    """Collect the pieces of the names and of their lower-case variants."""
     words = list(args.words)
     if args.words_file:
         words += args.words_file.read_text(encoding="utf-8").splitlines()
-    return words_to_pieces(load_tokenizer(args.models_dir / "tokenizer.json"), words)
+    tokenizer = load_tokenizer(args.models_dir / "tokenizer.json")
+    names = words_to_pieces(tokenizer, words)
+    return names, {} if args.no_variants else lower_case_variants(tokenizer, names)
 
 
 def _compile(args: argparse.Namespace) -> int:
     """Write a compiled decoder and report what changed."""
-    hotwords = _read_hotwords(args)
-    for word in (word for word, pieces in hotwords.items() if len(pieces) == 1):
+    names, variants = _read_hotwords(args)
+    for word in (word for word, pieces in names.items() if len(pieces) == 1):
         print(f"warning: {word!r} is a single piece; only --first-boost helps it", file=sys.stderr)
-    trie = Trie(hotwords.values())
-    code_size = args.code_size or default_code_size(len(hotwords))
+    trie = Trie([*names.values(), *variants.values()])
+    code_size = args.code_size or default_code_size(len(names))
     layout = smaller_layout(trie, code_size) if args.layout == "auto" else args.layout
     boosts = Boosts(args.first_boost, args.boost)
 
@@ -83,7 +93,10 @@ def _compile(args: argparse.Namespace) -> int:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     onnx.save(compiled, args.output)
 
-    print(f"{len(hotwords)} hotwords, {len(trie)} trie nodes, layout {layout}")
+    print(
+        f"names {len(names)}, lower-case variants {len(variants)}, "
+        f"trie nodes {len(trie)}, layout {layout}"
+    )
     _print_shapes(original, compiled)
     print(f"wrote {args.output}")
     return 0
@@ -101,7 +114,8 @@ def _print_shapes(original: onnx.ModelProto, compiled: onnx.ModelProto) -> None:
 
 def _verify(args: argparse.Namespace) -> int:
     """Compare a compiled decoder with the reference bonus."""
-    trie = Trie(_read_hotwords(args).values())
+    names, variants = _read_hotwords(args)
+    trie = Trie([*names.values(), *variants.values()])
     boosts = Boosts(args.first_boost, args.boost)
     original, compiled = Decoder(_decoder_path(args)), Decoder(args.compiled)
     worst = largest_difference(
