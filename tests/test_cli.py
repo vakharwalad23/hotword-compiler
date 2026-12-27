@@ -1,9 +1,12 @@
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 
+from hotword_compiler import cli
 from hotword_compiler.cli import main
+from hotword_compiler.decode import Transcript
 
 
 def run(command: str, folder: Path, *extra: str) -> int:
@@ -86,3 +89,23 @@ def test_fix_case_needs_the_capitals_file(
 ) -> None:
     assert run("transcribe", tiny_dir, "clip.wav", "--fix-case") == 2
     assert "decoder_joint-model.capitals.json" in capsys.readouterr().err
+
+
+def test_fix_case_corrects_the_text(
+    tiny_dir: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli, "Encoder", lambda *_: lambda _: np.zeros((1, 6), np.float32))
+    monkeypatch.setattr(cli, "read_wav", lambda _: np.zeros(1, np.float32))
+    monkeypatch.setattr(cli, "greedy_decode", lambda *_: Transcript([1, 2, 3], [0, 0, 0], 1))
+    out = str(tiny_dir / "compiled.onnx")
+    assert run("compile", tiny_dir, "Abc", "-o", out) == 0
+    capsys.readouterr()
+    for extra, expected in ([], "abc\n"), (["--fix-case"], "Abc\n"):
+        assert run("transcribe", tiny_dir, "clip.wav", "--decoder", out, *extra) == 0
+        assert capsys.readouterr().out == expected
+
+
+def test_each_model_name_has_its_own_capitals_file(tiny_dir: Path) -> None:
+    for version in ("0.1", "0.2"):
+        assert run("compile", tiny_dir, "abc", "-o", str(tiny_dir / f"names-{version}")) == 0
+        assert (tiny_dir / f"names-{version}.capitals.json").exists()
