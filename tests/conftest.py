@@ -7,7 +7,7 @@ import numpy as np
 import onnx
 import pytest
 from onnx import TensorProto, helper, numpy_helper
-from tokenizers import Tokenizer, models, normalizers
+from tokenizers import Tokenizer, decoders, models, normalizers
 
 WIDTH, FRAME, DURATIONS = 8, 6, 5
 LETTERS = {letter: i for i, letter in enumerate(string.ascii_lowercase, start=1)}
@@ -121,7 +121,16 @@ def tiny_dir(tmp_path: Path, tiny_model: onnx.ModelProto) -> Path:
     onnx.save(tiny_model, tmp_path / "decoder_joint-model.onnx")
     tokenizer = Tokenizer(models.BPE({"<unk>": 0, **LETTERS}, [], unk_token="<unk>"))
     tokenizer.normalizer = normalizers.Sequence(
-        [normalizers.Replace(capital, spelling) for capital, spelling in CAPITALS.items()]
+        [
+            normalizers.Replace("\ufeff", ""),
+            *(normalizers.Replace(capital, spelling) for capital, spelling in CAPITALS.items()),
+        ]
+    )
+    tokenizer.decoder = decoders.Sequence(
+        [
+            decoders.Fuse(),
+            *(decoders.Replace(spelling, capital) for capital, spelling in CAPITALS.items()),
+        ]
     )
     tokenizer.add_special_tokens(["<unk>"])
     tokenizer.save(str(tmp_path / "tokenizer.json"))

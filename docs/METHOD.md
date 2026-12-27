@@ -58,7 +58,8 @@ $$
 $$
 
 A finished name has no children and gives blank nothing. The compiler refuses $k < 0$ and $k \ge b$,
-because a blank that gains as much as the next piece would cancel the boost.
+because a blank that gains as much as the next piece would cancel the boost. If two names overlap, their
+blank bonuses add up, and the sum can be larger than $b$.
 
 The active nodes follow a simple rule. If piece $t$ is emitted, then
 
@@ -249,7 +250,6 @@ list.
 ```mermaid
 flowchart TD
     W[names] --> TK[split into pieces]
-    W --> CM["write the capitals map<br/>(JSON, not in the weights)"]
     TK --> CH{"empty list or<br/>unknown token?"}
     CH -->|yes| X1[stop with an error]
     CH -->|no| VA{"--variants?"}
@@ -268,6 +268,7 @@ flowchart TD
     RD --> WD
     WD --> WR["write the tensors, the state size<br/>and a mark that the model is compiled"]
     WR --> OUT[compiled decoder ONNX]
+    WR --> CM["capitals map<br/>(JSON, not in the weights)"]
 ```
 
 1. Split every name into pieces. Stop if the list is empty or a name contains an unknown token. Warn

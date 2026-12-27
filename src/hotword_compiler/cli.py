@@ -82,7 +82,7 @@ def _decoder_path(args: argparse.Namespace) -> Path:
 
 def _capitals_path(decoder: Path) -> Path:
     """Return the capitals file that belongs to a decoder."""
-    return decoder.with_suffix(".capitals.json")
+    return decoder.with_name(decoder.name.removesuffix(".onnx") + ".capitals.json")
 
 
 def _read_hotwords(args: argparse.Namespace) -> tuple[dict[str, list[int]], dict[str, list[int]]]:
