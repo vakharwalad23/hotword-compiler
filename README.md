@@ -197,8 +197,8 @@ the synthetic voice. To add your own recordings of the test names, put 16 kHz mo
 ## Limits
 
 - If the model gets the first piece of a name wrong ("Qwen" heard as "Quen"), nothing gets boosted.
-  `--variants` helps if the model starts the name with a small letter. Raising `--first-boost` also helps, but it changes
-  more ordinary text.
+  `--variants` helps if the model starts the name with a small letter. Raising `--first-boost` also helps,
+  but it changes more ordinary text.
 - A name that is a single piece can only be helped by `--first-boost`. `compile` warns about it.
 - The bonus is not taken back when a name is started but not finished. With 200 names, "Ruggedau"
   became "Raghun" in one ordinary clip.
