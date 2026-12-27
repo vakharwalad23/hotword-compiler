@@ -19,6 +19,13 @@ def test_words_become_pieces(tiny_dir: Path) -> None:
     }
 
 
+def test_names_are_spelled_the_way_the_model_writes_them(tiny_dir: Path) -> None:
+    tokenizer = load_tokenizer(tiny_dir / "tokenizer.json")
+    names = words_to_pieces(tokenizer, ["\ufeffAbc"])
+    assert list(names) == ["Abc"]
+    assert list(lower_case_variants(tokenizer, names)) == ["abc"]
+
+
 @pytest.mark.parametrize("words", [[], ["", "  "], ["a7"], ["<unk>"]])
 def test_unusable_words_are_rejected(tiny_dir: Path, words: list[str]) -> None:
     with pytest.raises(HotwordError):

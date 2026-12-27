@@ -25,9 +25,11 @@ def words_to_pieces(tokenizer: CompiledTokenizer, words: Iterable[str]) -> dict[
     """Map each distinct word to its pieces, rejecting words the model cannot spell."""
     pieces: dict[str, list[int]] = {}
     for word in filter(None, (word.strip() for word in words)):
-        pieces[word] = _pieces(tokenizer, word)
-        if not pieces[word]:
+        ids = _pieces(tokenizer, word)
+        if not ids:
             raise HotwordError(f"the tokenizer has no pieces for {word!r}")
+        # The tokenizer cleans up spaces and accents, so key by the text the model would write.
+        pieces[tokenizer.decode(ids)] = ids
     if not pieces:
         raise HotwordError("give at least one hotword")
     return pieces
