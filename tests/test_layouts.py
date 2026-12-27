@@ -9,7 +9,7 @@ from hotword_compiler.verify import TOLERANCE, largest_difference, random_histor
 
 LAYOUTS: list[Layout] = ["trie", "register"]
 BLANK = 27
-BOOSTS = Boosts(first=1.5)
+BOOSTS = Boosts(first=1.5, blank=3.0)
 HOTWORDS = {
     "shared-first-piece": [[1, 2, 3], [1, 4, 5]],
     "name-is-prefix": [[1, 2], [1, 2, 3, 4]],
@@ -53,10 +53,14 @@ def test_blank_between_pieces_breaks_the_match(tiny_model: onnx.ModelProto, layo
 
 
 @pytest.mark.parametrize("layout", LAYOUTS)
-def test_checker_sees_a_wrong_boost(tiny_model: onnx.ModelProto, layout: Layout) -> None:
-    worst = difference(
-        tiny_model, layout, [[1, 2, 3]], compiled=Boosts(follow=7.5), expected=Boosts(follow=8.0)
-    )
+@pytest.mark.parametrize(
+    "wrong", [Boosts(follow=7.5, blank=3.0), Boosts(follow=8.0, blank=2.5)], ids=["main", "blank"]
+)
+def test_checker_sees_a_wrong_boost(
+    tiny_model: onnx.ModelProto, layout: Layout, wrong: Boosts
+) -> None:
+    expected = Boosts(follow=8.0, blank=3.0)
+    worst = difference(tiny_model, layout, [[1, 2, 3]], compiled=wrong, expected=expected)
     assert worst == pytest.approx(0.5, abs=0.01)
 
 

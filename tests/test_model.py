@@ -15,6 +15,7 @@ from hotword_compiler.verify import TOLERANCE, largest_difference, random_histor
 MODELS = Path(__file__).resolve().parent.parent / "models"
 DECODER = MODELS / "decoder_joint-model.onnx"
 SYLLABLES = ["bha", "dra", "gar", "jai", "kot", "lam", "nag", "pur", "shi", "tha", "vad", "zer"]
+BOOSTS = Boosts(follow=8.0, blank=3.0)
 
 pytestmark = [
     pytest.mark.model,
@@ -33,13 +34,13 @@ def made_up_trie(names: int, variants: bool) -> Trie:
     return Trie([*pieces.values(), *extra.values()])
 
 
-def difference(layout: Layout, trie: Trie, boost: float) -> float:
+def difference(layout: Layout, trie: Trie, compiled_boosts: Boosts = BOOSTS) -> float:
     original = Decoder(DECODER)
-    compiled = compile_model(onnx.load(DECODER), trie, Boosts(follow=boost), layout, 96)
+    compiled = compile_model(onnx.load(DECODER), trie, compiled_boosts, layout, 96)
     return largest_difference(
         original,
         Decoder(compiled.SerializeToString()),
-        lambda history: reference_bonus(trie, history, Boosts(), original.blank + 1),
+        lambda history: reference_bonus(trie, history, BOOSTS, original.blank + 1),
         random_history(trie, original.blank, 1000),
     )
 
@@ -48,12 +49,15 @@ def difference(layout: Layout, trie: Trie, boost: float) -> float:
 @pytest.mark.parametrize("names", [20, 200])
 @pytest.mark.parametrize("layout", ["trie", "register"])
 def test_scores_match_the_reference(layout: Layout, names: int, variants: bool) -> None:
-    assert difference(layout, made_up_trie(names, variants), boost=8.0) < TOLERANCE
+    assert difference(layout, made_up_trie(names, variants)) < TOLERANCE
 
 
+@pytest.mark.parametrize(
+    "wrong", [Boosts(follow=7.5, blank=3.0), Boosts(follow=8.0, blank=2.5)], ids=["main", "blank"]
+)
 @pytest.mark.parametrize("layout", ["trie", "register"])
-def test_checker_sees_a_wrong_boost(layout: Layout) -> None:
-    assert difference(layout, made_up_trie(20, True), boost=7.5) == pytest.approx(0.5, abs=0.01)
+def test_checker_sees_a_wrong_boost(layout: Layout, wrong: Boosts) -> None:
+    assert difference(layout, made_up_trie(20, True), wrong) == pytest.approx(0.5, abs=0.01)
 
 
 def test_tokenizer_matches_the_exported_vocabulary() -> None:

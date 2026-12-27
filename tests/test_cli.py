@@ -52,3 +52,18 @@ def test_variants_are_on_unless_turned_off(
     assert run("compile", tiny_dir, "Abc", "-o", out, "--no-variants") == 0
     assert "names 1, lower-case variants 0, trie nodes 4" in capsys.readouterr().out
     assert run("verify", tiny_dir, "Abc", "--compiled", out, "--no-variants") == 0
+
+
+def test_blank_boost_reaches_the_model(tiny_dir: Path) -> None:
+    out = str(tiny_dir / "compiled.onnx")
+    assert run("compile", tiny_dir, "abc", "-o", out, "--blank-boost", "3") == 0
+    assert run("verify", tiny_dir, "abc", "--compiled", out, "--blank-boost", "3") == 0
+    assert run("verify", tiny_dir, "abc", "--compiled", out, "--blank-boost", "2.5") == 1
+
+
+@pytest.mark.parametrize("value", ["-1", "8"])
+def test_blank_boost_out_of_range_is_refused(
+    tiny_dir: Path, capsys: pytest.CaptureFixture[str], value: str
+) -> None:
+    assert run("compile", tiny_dir, "abc", f"--blank-boost={value}") == 2
+    assert "blank boost" in capsys.readouterr().err
