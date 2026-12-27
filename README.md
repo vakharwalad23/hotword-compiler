@@ -100,6 +100,7 @@ for the synthetic voice. To add your own recordings of the test names, put 16 kH
 
 ## Limits
 
+- Boosting can write a name before it is fully spoken. Names with many short pieces, such as PostgreSQL, may then repeat their ending, and word timestamps for boosted names can be up to about 0.5 s early.
 - If the model gets the first piece of a name wrong ("Qwen" heard as "Quen"), nothing gets boosted.
   Raising `--first-boost` helps, but it changes more ordinary text.
 - A name that is a single piece can only be helped by `--first-boost`. `compile` warns about it.
