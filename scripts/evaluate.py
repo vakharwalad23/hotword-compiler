@@ -49,6 +49,8 @@ TUNING_NAMES = (
 DEFAULT_BOOSTS = Boosts()
 TUNING_BOOSTS = (2.0, 4.0, 6.0, 8.0, 10.0, 12.0)
 
+NAME_COLUMNS = ("Names correct (strict)", "Names correct (loose)")
+
 # Made-up place names that lengthen the list without touching the test names.
 PREFIXES = (
     *("Aman", "Badri", "Chandra", "Dev", "Durga", "Fateh", "Ganga", "Gopal", "Hari", "Indra"),
@@ -158,15 +160,27 @@ def local_clips(encoder: Encoder) -> list[Clip]:
     return [Clip(encoder(read_wav(listing.parent / name)), text.strip()) for name, text in rows]
 
 
-def count_names(names: Sequence[str], clips: Sequence[Clip], texts: Sequence[str]) -> str:
-    """Count the spoken names that the transcript spells exactly, case included."""
+def count_names(
+    names: Sequence[str], clips: Sequence[Clip], texts: Sequence[str]
+) -> tuple[str, str]:
+    """Count the spoken names that are spelled exactly: strict (no repeated part) and loose."""
     spoken = [
-        (name, text)
+        (name, clip.text, text)
         for clip, text in zip(clips, texts, strict=True)
         for name in names
         if has_word(name, clip.text)
     ]
-    return f"{sum(has_word(name, text) for name, text in spoken)} of {len(spoken)}"
+    loose = [row for row in spoken if has_word(row[0], row[2])]
+    strict = [row for row in loose if not repeats_part(*row)]
+    return f"{len(strict)} of {len(spoken)}", f"{len(loose)} of {len(spoken)}"
+
+
+def repeats_part(name: str, spoken: str, text: str) -> bool:
+    """Tell whether the name is followed by a part of itself that was not spoken there."""
+    following = rf"(?<!\w){re.escape(name)}\W+(\w+)"
+    expected = [word.lower() for word in re.findall(following, spoken)]
+    found = [word.lower() for word in re.findall(following, text)]
+    return any(word in name.lower() and word not in expected for word in found)
 
 
 def has_word(word: str, text: str) -> bool:
@@ -201,11 +215,11 @@ def tune(encoder: Encoder, tokenizer: CompiledTokenizer) -> None:
     trie = Trie(words_to_pieces(tokenizer, TUNING_NAMES).values())
     systems = {f"{b:g}": System(decoder, trie, Boosts(follow=b)) for b in TUNING_BOOSTS}
     before = System(decoder).run(ordinary, tokenizer).texts
-    print_row("Boost b", "Tuning names correct", "Ordinary texts changed")
-    print_row(*["---"] * 3)
+    print_row("Boost b", *NAME_COLUMNS, "Ordinary texts changed")
+    print_row(*["---"] * 4)
     for label, system in {"none": System(decoder), **systems}.items():
         spelled = count_names(TUNING_NAMES, names, system.run(names, tokenizer).texts)
-        print_row(label, spelled, changed(before, system.run(ordinary, tokenizer).texts))
+        print_row(label, *spelled, changed(before, system.run(ordinary, tokenizer).texts))
 
 
 def compare(encoder: Encoder, tokenizer: CompiledTokenizer) -> int:
@@ -235,15 +249,15 @@ def compare(encoder: Encoder, tokenizer: CompiledTokenizer) -> int:
             disagreements += sum(changed(loop[g].tokens, compiled[g].tokens) for g in groups)
 
     print_row(
-        *("System", "Names correct", "WER % names", "WER % ordinary", "Ordinary texts changed"),
+        *("System", *NAME_COLUMNS, "WER % names", "WER % ordinary", "Ordinary texts changed"),
         *("ms per step", "MB", "State size"),
     )
-    print_row(*["---"] * 8)
+    print_row(*["---"] * 9)
     for label, (result, path, state) in results.items():
         ordinary = result["ordinary"]
         print_row(
             label,
-            count_names(TEST_NAMES, groups["names"], result["names"].texts),
+            *count_names(TEST_NAMES, groups["names"], result["names"].texts),
             f"{word_error_rate(groups['names'], result['names'].texts):.2f}",
             f"{word_error_rate(groups['ordinary'], ordinary.texts):.2f}",
             f"{changed(before['ordinary'].texts, ordinary.texts)} of {len(ordinary.texts)}",
@@ -261,13 +275,13 @@ def compare(encoder: Encoder, tokenizer: CompiledTokenizer) -> int:
 def print_local(clips: Sequence[Clip], results: dict[str, Result]) -> None:
     """Print the results on private recordings."""
     print("\nLocal recordings\n")
-    print_row("System", "Names correct", "WER %", "Texts changed")
-    print_row(*["---"] * 4)
+    print_row("System", *NAME_COLUMNS, "WER %", "Texts changed")
+    print_row(*["---"] * 5)
     for label, result in results.items():
         spelled = count_names(TEST_NAMES, clips, result.texts)
         errors = word_error_rate(clips, result.texts)
         differing = changed(results["original"].texts, result.texts)
-        print_row(label, spelled, f"{errors:.2f}", differing)
+        print_row(label, *spelled, f"{errors:.2f}", differing)
 
 
 def main() -> int:

@@ -60,38 +60,39 @@ state size from the model input `input_states_1`.
 `loop` is the same bonus added by code in the decoding loop. `trie` and `register` are the two ways to
 write it into the weights. The compiled models gave exactly the same tokens as the loop on all 133 clips.
 
-| System | Names correct | WER % names | WER % ordinary | Ordinary texts changed | ms per step | MB | State size |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| original | 11 of 60 | 12.50 | 3.74 | 0 of 73 | 0.53 | 72.5 | 640 |
-| loop, 20 names | 33 of 60 | 7.50 | 3.74 | 0 of 73 | 0.60 | 72.5 | 640 |
-| trie, 20 names | 33 of 60 | 7.50 | 3.74 | 0 of 73 | 0.70 | 84.8 | 723 |
-| register, 20 names | 33 of 60 | 7.50 | 3.74 | 0 of 73 | 1.36 | 165.9 | 1408 |
-| loop, 200 names | 33 of 60 | 7.50 | 3.74 | 3 of 73 | 0.54 | 72.5 | 640 |
-| trie, 200 names | 33 of 60 | 7.50 | 3.74 | 3 of 73 | 1.53 | 160.9 | 1248 |
-| register, 200 names | 33 of 60 | 7.50 | 3.74 | 3 of 73 | 1.52 | 180.6 | 1408 |
-| loop, 1000 names | 33 of 60 | 7.50 | 3.74 | 3 of 73 | 0.56 | 72.5 | 640 |
-| register, 1000 names | 33 of 60 | 7.50 | 3.74 | 3 of 73 | 3.06 | 256.0 | 1664 |
+| System | Names correct (strict) | Names correct (loose) | WER % names | WER % ordinary | Ordinary texts changed | ms per step | MB | State size |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| original | 11 of 60 | 11 of 60 | 12.50 | 3.74 | 0 of 73 | 0.54 | 72.5 | 640 |
+| loop, 20 names | 30 of 60 | 33 of 60 | 7.50 | 3.74 | 0 of 73 | 0.49 | 72.5 | 640 |
+| trie, 20 names | 30 of 60 | 33 of 60 | 7.50 | 3.74 | 0 of 73 | 0.55 | 84.8 | 723 |
+| register, 20 names | 30 of 60 | 33 of 60 | 7.50 | 3.74 | 0 of 73 | 1.27 | 165.9 | 1408 |
+| loop, 200 names | 30 of 60 | 33 of 60 | 7.50 | 3.74 | 3 of 73 | 0.47 | 72.5 | 640 |
+| trie, 200 names | 30 of 60 | 33 of 60 | 7.50 | 3.74 | 3 of 73 | 1.21 | 160.9 | 1248 |
+| register, 200 names | 30 of 60 | 33 of 60 | 7.50 | 3.74 | 3 of 73 | 1.40 | 180.6 | 1408 |
+| loop, 1000 names | 30 of 60 | 33 of 60 | 7.50 | 3.74 | 3 of 73 | 0.47 | 72.5 | 640 |
+| register, 1000 names | 30 of 60 | 33 of 60 | 7.50 | 3.74 | 3 of 73 | 2.11 | 256.0 | 1664 |
 
 - **The name clips are synthetic.** They are 20 Indian and tech names in 3 sentences each, spoken by one
   macOS voice (Rishi, Indian English). Real speakers will give different numbers.
 - The ordinary clips are 73 real recordings from LibriSpeech, in
   `hf-internal-testing/librispeech_asr_dummy`.
-- A name is correct if the text contains it exactly, case included. This also counts "PostgreSQL SQL",
-  which the boost caused in all 3 "PostgreSQL" clips. WER ignores case and punctuation.
+- The loose count needs the exact name in the text, case included. The strict count also rejects a name
+  with a part of it repeated right after it. The difference is "PostgreSQL SQL", which the boost caused
+  in all 3 "PostgreSQL" clips. WER ignores case and punctuation.
 - The lists of 200 and 1000 names are the 20 test names plus made-up place names.
 - Times are from the CPU of an Apple M5 Pro. They vary from run to run.
 
 The default boost was checked on 10 other names, which are not in the test:
 
-| Boost b | Tuning names correct | Ordinary texts changed |
-| --- | --- | --- |
-| none | 8 of 30 | 0 |
-| 2 | 16 of 30 | 0 |
-| 4 | 18 of 30 | 0 |
-| 6 | 20 of 30 | 0 |
-| 8 | 21 of 30 | 0 |
-| 10 | 21 of 30 | 0 |
-| 12 | 21 of 30 | 1 |
+| Boost b | Names correct (strict) | Names correct (loose) | Ordinary texts changed |
+| --- | --- | --- | --- |
+| none | 8 of 30 | 8 of 30 | 0 |
+| 2 | 16 of 30 | 16 of 30 | 0 |
+| 4 | 18 of 30 | 18 of 30 | 0 |
+| 6 | 20 of 30 | 20 of 30 | 0 |
+| 8 | 21 of 30 | 21 of 30 | 0 |
+| 10 | 21 of 30 | 21 of 30 | 0 |
+| 12 | 21 of 30 | 21 of 30 | 1 |
 
 `uv run python scripts/evaluate.py` prints the first table and `--tune` the second. The script needs macOS
 for the synthetic voice. To add your own recordings of the test names, put 16 kHz mono WAV files in
