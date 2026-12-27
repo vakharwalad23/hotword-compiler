@@ -195,9 +195,9 @@ def tune(bench: Bench) -> None:
     print_row("none", *name_cells(bench, TUNING_NAMES, clips, before, before), 0)
     for boost in TUNING_BOOSTS:
         row(f"{boost:g}", Setting(False, Boosts(follow=boost, blank=0)))
-    print_header("Blank boost, with variants", "Blank boost", *columns)
+    print_header("Blank boost, without variants", "Blank boost", *columns)
     for blank in TUNING_BLANKS:
-        row(f"{blank:g}", Setting(True, Boosts(blank=blank)))
+        row(f"{blank:g}", Setting(False, Boosts(blank=blank)))
 
 
 def compare_names(bench: Bench) -> None:
@@ -248,27 +248,26 @@ def compare_speech(bench: Bench) -> None:
 
 
 def compare_cost(bench: Bench) -> None:
-    """Measure the time per step and the size of compiled models with the default settings."""
+    """Measure the time per step and the size of compiled models, without and with variants."""
     clips = ordinary_clips(bench.encoder)
-    setting = SETTINGS["variants only"]
-    print_header("Cost", "System", "ms per step", "MB", "State size")
-    megabytes = f"{ORIGINAL.stat().st_size / 1e6:.1f}"
-    before = bench.original(clips)
-    print_row("original", f"{before.step_ms:.2f}", megabytes, bench.decoder.state_size)
+    print_header("Cost", "System", "Setting", "ms per step", "MB", "State size")
+
+    def row(system: str, label: str, decoder: Decoder, size: int) -> None:
+        step_ms = bench.decode(decoder, clips).step_ms
+        print_row(system, label, f"{step_ms:.2f}", f"{size / 1e6:.1f}", decoder.state_size)
+
+    row("original", "", bench.decoder, ORIGINAL.stat().st_size)
     for count, layout in COSTS:
-        model = bench.compiled(longer_list(count), setting, layout)
-        decoder = Decoder(model)
-        result = bench.decode(decoder, clips)
-        megabytes = f"{len(model) / 1e6:.1f}"
-        label = f"{layout}, {count} names"
-        print_row(label, f"{result.step_ms:.2f}", megabytes, decoder.state_size)
+        for label in ("v0.1", "variants only"):
+            model = bench.compiled(longer_list(count), SETTINGS[label], layout)
+            row(f"{layout}, {count} names", label, Decoder(model), len(model))
 
 
 def trace(bench: Bench) -> None:
     """Show frame by frame when each setting writes the pieces of one clip."""
     clips = name_clips([TRACED], bench.encoder)[:1]
     results = {"original": bench.original(clips)}
-    for label in ("variants only", "both"):
+    for label in ("v0.1", "blank bonus only"):
         results[label] = bench.loop(TEST_NAMES, SETTINGS[label], clips)
     print_header(clips[0].text, "Frame", *results)
     written = [pieces_by_frame(bench, result.transcripts[0]) for result in results.values()]
