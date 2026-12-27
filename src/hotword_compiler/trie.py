@@ -13,10 +13,18 @@ ROOT = -1
 
 @dataclass(frozen=True)
 class Boosts:
-    """Score added to pieces that start a hotword and to pieces that continue one."""
+    """Score added to pieces that start a hotword, to pieces that continue one, and to blank."""
 
     first: float = 0.0
     follow: float = 8.0
+    blank: float = 0.0
+
+    def __post_init__(self) -> None:
+        """Refuse a blank boost that would stop names instead of delaying them."""
+        if self.blank != 0 and not 0 < self.blank < self.follow:
+            raise ValueError(
+                f"the blank boost must be at least 0 and below the boost {self.follow:g}"
+            )
 
 
 class Trie:
@@ -65,7 +73,7 @@ class Trie:
 
 
 def reference_bonus(trie: Trie, history: Iterable[int], boosts: Boosts, size: int) -> FloatArray:
-    """Compute the bonus for each of the first `size` outputs after a token history."""
+    """Compute the bonus for the first `size` outputs, blank last, after a token history."""
     active: list[int] = []
     for piece in history:
         active = trie.advance(active, piece)
@@ -73,4 +81,6 @@ def reference_bonus(trie: Trie, history: Iterable[int], boosts: Boosts, size: in
     bonus[list(trie.children[ROOT])] += boosts.first
     for node in active:
         bonus[list(trie.children[node])] += boosts.follow
+        if trie.children[node]:
+            bonus[-1] += boosts.blank
     return bonus
