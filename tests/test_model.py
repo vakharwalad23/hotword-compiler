@@ -15,7 +15,7 @@ from hotword_compiler.verify import TOLERANCE, largest_difference, random_histor
 MODELS = Path(__file__).resolve().parent.parent / "models"
 DECODER = MODELS / "decoder_joint-model.onnx"
 SYLLABLES = ["bha", "dra", "gar", "jai", "kot", "lam", "nag", "pur", "shi", "tha", "vad", "zer"]
-BOOSTS = Boosts(follow=8.0, blank=3.0)
+BOOSTS = Boosts(follow=8.0)
 
 pytestmark = [
     pytest.mark.model,
@@ -52,12 +52,10 @@ def test_scores_match_the_reference(layout: Layout, names: int, variants: bool) 
     assert difference(layout, made_up_trie(names, variants)) < TOLERANCE
 
 
-@pytest.mark.parametrize(
-    "wrong", [Boosts(follow=7.5, blank=3.0), Boosts(follow=8.0, blank=2.5)], ids=["main", "blank"]
-)
 @pytest.mark.parametrize("layout", ["trie", "register"])
-def test_checker_sees_a_wrong_boost(layout: Layout, wrong: Boosts) -> None:
-    assert difference(layout, made_up_trie(20, True), wrong) == pytest.approx(0.5, abs=0.01)
+def test_checker_sees_a_wrong_boost(layout: Layout) -> None:
+    worst = difference(layout, made_up_trie(20, True), Boosts(follow=7.5))
+    assert worst == pytest.approx(0.5, abs=0.01)
 
 
 def test_tokenizer_matches_the_exported_vocabulary() -> None:

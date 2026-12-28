@@ -42,8 +42,7 @@ with the names in the final layer, which keeps the memory the same size when the
   "Qwen", because the two words start with different pieces.
 - The boost is not taken back when a name is started but not finished, so a similar word can be
   pulled halfway towards a name.
-- A strong boost can write the end of a name twice, as in "PostgreSQL SQL". An option also boosts "wait"
-  inside a name, which stops this but can cut a name short.
+- A strong boost can write the end of a name twice, as in "PostgreSQL SQL".
 - Another option adds each name with a small first letter, because the model often starts it that way, but
   this changes a few ordinary words.
 - A longer list makes every decoder step slower.
