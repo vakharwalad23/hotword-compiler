@@ -82,7 +82,8 @@ Useful options of `compile`:
 - `--boost` sets the bonus for continuing a name (default 8), and `--first-boost` the bonus for starting
   one (default 0).
 - `--variants` also adds each name with a small first letter. This helps when the model hears "PhonePe" as
-  "phone pay", and the output then reads "phonePe". It is off by default, because it also changes more ordinary words.
+  "phone pay", and the output then reads "phonePe". It is off by default, because it also changes more
+  ordinary words.
 - `--layout trie` or `--layout register` overrides the automatic choice.
 
 Give `verify` the same names, boosts and `--variants` as `compile`.
