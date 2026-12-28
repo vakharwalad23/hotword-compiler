@@ -19,7 +19,7 @@ as in v0.1, find 19 points more names, and the other words do not get worse:
 
 - The 95% interval of the gain from the original to the default is +16.5 to +22.1 points for names found, and
   -0.28 to +0.03 for WER on other words. It comes from resampling whole calls 2,000 times.
-- Nothing was tuned on these clips. On the 755 clips from calls that are not in the dev file, the default
+- The default settings were fixed before these clips were used. On the 755 clips from calls that are not in the dev file, the default
   finds 64.8% of the names and the original 45.7%.
 - "False names" only looks for the names of the clip's own call. Counted with all 705 names, the original
   writes 109, the default 120 and the merged list 228. A short list for each call is better.

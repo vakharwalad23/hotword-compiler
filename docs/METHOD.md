@@ -437,8 +437,9 @@ not out of the score.
 4. Compile a model for each list, with the default options, and decode the clips of that list with it. Every
    clip must give the same tokens as the loop.
 
-No setting was chosen on the test clips. 8 of the 9 calls in the dev file are also in the test file, so the
-benchmark also reports the 755 test clips from the other 46 calls.
+The default settings were fixed before the test clips were used. The clips only decided what to leave out, see
+section 14. Of the 9 calls in the dev file, 8 are also in the test file, so the benchmark also reports the 755
+test clips from the other 46 calls.
 
 **Words.** Both texts are put in lower case, every character outside a-z and 0-9 becomes a space, and "uh",
 "um", "inaudible" and "unk" are dropped.
@@ -455,8 +456,9 @@ $$
 that are not part of a name, plus all inserted words, and divides by the number of reference words that are
 not part of a name.
 
-**Intervals.** Clips of one call share a speaker and a list, so whole calls are drawn with replacement, 2,000
-times with a fixed seed. The interval holds the middle 95% of the differences between two systems.
+**Intervals.** Clips of one call are not independent, because they share speakers, a topic and most of the
+list. So whole calls are drawn with replacement, 2,000 times with a fixed seed. The interval holds the middle
+95% of the differences between two systems.
 
 These rules are our own, so the numbers cannot be compared with papers that score differently.
 
