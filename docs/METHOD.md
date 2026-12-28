@@ -234,7 +234,7 @@ list.
 ```mermaid
 flowchart TD
     W[names] --> TK[split into pieces]
-    TK --> CH{"empty list or<br/>unknown token?"}
+    TK --> CH{"empty list, unknown token<br/>or changed spacing?"}
     CH -->|yes| X1[stop with an error]
     CH -->|no| VA{"--variants?"}
     VA -->|yes| LV["add each name with a small<br/>first letter, split again"]
@@ -255,8 +255,9 @@ flowchart TD
     WR --> CM["capitals map<br/>(JSON, not in the weights)"]
 ```
 
-1. Split every name into pieces. Stop if the list is empty or a name contains an unknown token. Warn
-   if a name is a single piece, because then only $b_1$ can help it.
+1. Split every name into pieces. Stop if the list is empty or a name contains an unknown or control token. Also
+   stop if the pieces of a name with a digit do not decode to the same spacing: the tokenizer cuts names at
+   digits, so "5G" comes back as "5 G". Warn if a name is a single piece, because then only $b_1$ can help it.
 2. With `--variants`, also split every name with its first letter in lower case. The pieces can be
    completely different: "ClickHouse" starts with `_C li ck` and "clickHouse" with `_cli ck`. Skip a
    variant that is already on the list or that the model cannot spell. The layouts do not change, because a
@@ -427,7 +428,7 @@ verifier must then report a difference of about 0.5, which shows that it can fai
 `scripts/benchmark.py` runs on the test file of `argmaxinc/contextual-earnings22`, at a pinned revision: 772
 clips of 15 seconds from 54 earnings calls. The dataset gives each clip the list of names of its call. For
 some calls this list differs a little from clip to clip, so there are 84 different lists. The benchmark always
-uses the list that came with the clip. Names that the compiler refuses, 15 of 705, are left out of the trie but
+uses the list that came with the clip. Names that the compiler refuses, 9 of 705, are left out of the trie but
 not out of the score.
 
 1. Encode each clip once and keep the encoder frames in `outputs/`.
@@ -465,8 +466,9 @@ These rules are our own, so the numbers cannot be compared with papers that scor
 ## 14. What did not work
 
 **A bonus for blank while a name is in progress.** It was meant to stop repeats such as "PostgreSQL SQL",
-but on the 772 real test clips a blank bonus of 5 lowered the names found from 906 to 884 of 1,397. It also
-raised WER from 19.46 to 20.25 on all words and from 18.59 to 19.32 on other words, so it was removed.
+but on the 772 real test clips a blank bonus of 5 lowered the names found from 906 to 884 of 1,397, measured
+before names with digits were accepted. It also raised WER from 19.46 to 20.25 on all words and from 18.59 to
+19.32 on other words, so it was removed.
 
 **Other ways to split a name into pieces.** The model can write the same name with different pieces, so a
 prototype also added other splits of each name to the trie. It gave no clear gain on the same clips, so it is

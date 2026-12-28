@@ -8,7 +8,12 @@ import pytest
 
 from hotword_compiler.decode import Decoder
 from hotword_compiler.layouts import Layout, compile_model
-from hotword_compiler.tokens import load_tokenizer, lower_case_variants, words_to_pieces
+from hotword_compiler.tokens import (
+    HotwordError,
+    load_tokenizer,
+    lower_case_variants,
+    words_to_pieces,
+)
 from hotword_compiler.trie import Boosts, Trie, reference_bonus
 from hotword_compiler.verify import TOLERANCE, largest_difference, random_history
 
@@ -64,3 +69,23 @@ def test_tokenizer_matches_the_exported_vocabulary() -> None:
     exported = {int(i): piece for piece, i in (line.rsplit(" ", 1) for line in lines)}
     differing = [i for i in range(8192) if tokenizer.id_to_token(i) != exported[i]]
     assert differing == []
+
+
+@pytest.mark.parametrize("word", ["DDR5", "Tele2 Russia", "GP500"])
+def test_names_with_digits_are_accepted(word: str) -> None:
+    assert list(words_to_pieces(load_tokenizer(MODELS / "tokenizer.json"), [word])) == [word]
+
+
+@pytest.mark.parametrize(
+    ("word", "reason"),
+    [
+        ("DDR5 \u4e2d", "no pieces"),
+        ("Ab<|spk1|>", "no pieces"),
+        ("5G smartphone", "spacing"),
+        ("The Witcher 3", "spacing"),
+    ],
+    ids=["unknown-character", "control-token", "first-digit", "digit-after-space"],
+)
+def test_names_the_model_cannot_write_are_refused(word: str, reason: str) -> None:
+    with pytest.raises(HotwordError, match=reason):
+        words_to_pieces(load_tokenizer(MODELS / "tokenizer.json"), [word])
