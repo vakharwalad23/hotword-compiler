@@ -15,7 +15,8 @@ version, read [IDEA.md](IDEA.md).
 10. [The decoding loop](#10-the-decoding-loop)
 11. [Why a name is written early](#11-why-a-name-is-written-early)
 12. [Verification](#12-verification)
-13. [What did not work](#13-what-did-not-work)
+13. [The real-speech benchmark](#13-the-real-speech-benchmark)
+14. [What did not work](#14-what-did-not-work)
 
 ## 1. Notation
 
@@ -421,8 +422,52 @@ $$
 NaN and infinite scores are an error. The tests also compile with a boost that is wrong by 0.5. The
 verifier must then report a difference of about 0.5, which shows that it can fail.
 
-## 13. What did not work
+## 13. The real-speech benchmark
+
+`scripts/benchmark.py` runs on the test file of `argmaxinc/contextual-earnings22`, at a pinned revision: 772
+clips of 15 seconds from 54 earnings calls. The dataset gives each clip the list of names of its call. For
+some calls this list differs a little from clip to clip, so there are 84 different lists. The benchmark always
+uses the list that came with the clip. Names that the compiler refuses, 15 of 705, are left out of the trie but
+not out of the score.
+
+1. Encode each clip once and keep the encoder frames in `outputs/`.
+2. Decode with the original model, with the default settings, with `--variants`, and with one merged list of all
+   705 names. The bonus is added in the loop, 64 clips at a time.
+3. Decode again, one clip at a time, with the loop of section 10. Every clip must give the same tokens.
+4. Compile a model for each list, with the default options, and decode the clips of that list with it. Every
+   clip must give the same tokens as the loop.
+
+The default settings were fixed before the test clips were used. The clips only decided what to leave out, see
+section 14. Of the 9 calls in the dev file, 8 are also in the test file, so the benchmark also reports the 755
+test clips from the other 46 calls.
+
+**Words.** Both texts are put in lower case, every character outside a-z and 0-9 becomes a space, and "uh",
+"um", "inaudible" and "unk" are dropped.
+
+**Names.** The scorer walks through the words of a text and takes the longest name of the call that starts at
+each word, so "Toshiba Corporation" is not also counted as "Toshiba". With $r_c(w)$ and $h_c(w)$ the number of
+times that name $w$ is in the reference and in the output of clip $c$:
+
+$$
+\text{found} = \sum_{c, w} \min(r_c(w), h_c(w)) \qquad \text{false} = \sum_{c, w} \max(0, h_c(w) - r_c(w))
+$$
+
+**Errors.** WER on all words is the usual one. WER on other words counts the wrong and missing reference words
+that are not part of a name, plus all inserted words, and divides by the number of reference words that are
+not part of a name.
+
+**Intervals.** Clips of one call are not independent, because they share speakers, a topic and most of the
+list. So whole calls are drawn with replacement, 2,000 times with a fixed seed. The interval holds the middle
+95% of the differences between two systems.
+
+These rules are our own, so the numbers cannot be compared with papers that score differently.
+
+## 14. What did not work
 
 **A bonus for blank while a name is in progress.** It was meant to stop repeats such as "PostgreSQL SQL",
 but on the 772 real test clips a blank bonus of 5 lowered the names found from 906 to 884 of 1,397. It also
 raised WER from 19.46 to 20.25 on all words and from 18.59 to 19.32 on other words, so it was removed.
+
+**Other ways to split a name into pieces.** The model can write the same name with different pieces, so a
+prototype also added other splits of each name to the trie. It gave no clear gain on the same clips, so it is
+not in the compiler.

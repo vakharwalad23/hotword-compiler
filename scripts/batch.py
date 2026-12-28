@@ -24,9 +24,9 @@ def batch_decode(
         bonus[:] = [bias([]) for bias in biases]
 
     while (active := np.flatnonzero(time < lengths)).size:
-        frames = np.stack([clips[i][time[i]] for i in active])
+        frames = np.stack([clips[i][time[i]] for i in active.tolist()])
         state = hidden[:, active], cell[:, active]
-        scores, (next_hidden, next_cell) = decoder.step_batch(frames, last[active], state)
+        scores, (next_hidden, next_cell) = decoder.step_batch(frames, last[active].tolist(), state)
         token = np.argmax(scores[:, : blank + 1] + bonus[active], axis=1)
         duration = np.argmax(scores[:, blank + 1 :], axis=1)
 
@@ -35,7 +35,7 @@ def batch_decode(
         hidden[:, writers], cell[:, writers] = next_hidden[:, wrote], next_cell[:, wrote]
         last[writers] = token[wrote]
         symbols[writers] += 1
-        for i in writers:
+        for i in writers.tolist():
             tokens[i].append(int(last[i]))
             if biases:
                 bonus[i] = biases[i](tokens[i])
