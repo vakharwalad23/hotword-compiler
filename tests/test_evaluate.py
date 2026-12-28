@@ -11,7 +11,7 @@ from hotword_compiler.decode import Decoder, Encoder, Transcript
 from hotword_compiler.tokens import load_tokenizer
 from hotword_compiler.trie import Boosts
 
-SETTING = Setting(variants=False, boosts=Boosts(first=20.0, follow=30.0, blank=3.0))
+SETTING = Setting(variants=False, boosts=Boosts(first=20.0, follow=30.0))
 FRAMES = np.random.default_rng(0).normal(size=(20, 6)).astype(np.float32)
 
 

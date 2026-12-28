@@ -45,7 +45,6 @@ MAIN = "v0.1, call list"
 SYSTEMS = {
     MAIN: System(),
     "variants, call list": System(variants=True),
-    "blank bonus of 5, call list": System(Boosts(blank=5.0)),
     "v0.1, merged list": System(merged=True),
 }
 

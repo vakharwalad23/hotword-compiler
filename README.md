@@ -52,9 +52,6 @@ Useful options of `compile`:
   one (default 0).
 - `--variants` also adds each name with a small first letter. This helps when the model hears "PhonePe" as
   "phone pay", and the output then reads "phonePe". It is off by default, see [Results](#results).
-- `--blank-boost` gives blank, which means "wait", a bonus while a name is in progress (default 0). A value
-  of 5 stops repeats such as "PostgreSQL SQL", but some names then lose their last piece. It must be
-  below `--boost`.
 - `--layout trie` or `--layout register` overrides the automatic choice.
 
 Give `verify` the same names, boosts and `--variants` as `compile`.
@@ -207,7 +204,6 @@ the synthetic voice. To add your own recordings of the test names, put 16 kHz mo
 - A name can be written before it is fully spoken, so word timestamps for boosted names can be early. The
   largest gap in the tables is 6 frames, about 0.5 s. The end of the name may then be written twice, as in
   "PostgreSQL SQL".
-- `--blank-boost` can cut the last piece of a name or drop an ordinary word.
 - `--variants` can pull a common word towards a name, and makes the "trie" layout larger.
 - `--fix-case` changes every whole word that matches, so a name like "Swift" also changes "swift".
 - Long lists make each decoder step slower.

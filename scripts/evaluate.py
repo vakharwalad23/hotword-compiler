@@ -34,7 +34,6 @@ LAYOUTS: tuple[Layout, ...] = ("trie", "register")
 
 TRACED = "PostgreSQL"
 TUNING_BOOSTS = (2.0, 4.0, 6.0, 8.0, 10.0, 12.0)
-TUNING_BLANKS = (0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0)
 COSTS: tuple[tuple[int, Layout], ...] = (
     *((count, layout) for count in (20, 200) for layout in LAYOUTS),
     (1000, "register"),
@@ -53,13 +52,9 @@ class Setting:
     boosts: Boosts
 
 
-# The default is 0, because the tuning names gave no repeats; 5 shows what the option does.
-BLANK = 5.0
 SETTINGS = {
-    "v0.1": Setting(False, Boosts(blank=0)),
-    "variants only": Setting(True, Boosts(blank=0)),
-    "blank bonus only": Setting(False, Boosts(blank=BLANK)),
-    "both": Setting(True, Boosts(blank=BLANK)),
+    "v0.1": Setting(False, Boosts()),
+    "variants": Setting(True, Boosts()),
 }
 
 
@@ -180,7 +175,7 @@ def frames_early(
 
 
 def tune(bench: Bench) -> None:
-    """Show what each boost and each blank boost does on the tuning names."""
+    """Show what each boost does on the tuning names."""
     clips, ordinary = name_clips(TUNING_NAMES, bench.encoder), ordinary_clips(bench.encoder)
     before, before_ordinary = bench.original(clips), bench.original(ordinary)
 
@@ -191,13 +186,10 @@ def tune(bench: Bench) -> None:
         print_row(label, *cells, changed(before_ordinary.texts, texts))
 
     columns = (*NAME_COLUMNS, "Ordinary texts changed")
-    print_header("Boost, without variants and blank bonus", "Boost b", *columns)
+    print_header("Boost, without variants", "Boost b", *columns)
     print_row("none", *name_cells(bench, TUNING_NAMES, clips, before, before), 0)
     for boost in TUNING_BOOSTS:
-        row(f"{boost:g}", Setting(False, Boosts(follow=boost, blank=0)))
-    print_header("Blank boost, without variants", "Blank boost", *columns)
-    for blank in TUNING_BLANKS:
-        row(f"{blank:g}", Setting(False, Boosts(blank=blank)))
+        row(f"{boost:g}", Setting(False, Boosts(follow=boost)))
 
 
 def compare_names(bench: Bench) -> None:
@@ -258,17 +250,18 @@ def compare_cost(bench: Bench) -> None:
 
     row("original", "", bench.decoder, ORIGINAL.stat().st_size)
     for count, layout in COSTS:
-        for label in ("v0.1", "variants only"):
-            model = bench.compiled(longer_list(count), SETTINGS[label], layout)
+        for label, setting in SETTINGS.items():
+            model = bench.compiled(longer_list(count), setting, layout)
             row(f"{layout}, {count} names", label, Decoder(model), len(model))
 
 
 def trace(bench: Bench) -> None:
-    """Show frame by frame when each setting writes the pieces of one clip."""
+    """Show frame by frame when the pieces of one clip are written, without and with the boost."""
     clips = name_clips([TRACED], bench.encoder)[:1]
-    results = {"original": bench.original(clips)}
-    for label in ("v0.1", "blank bonus only"):
-        results[label] = bench.loop(TEST_NAMES, SETTINGS[label], clips)
+    results = {
+        "original": bench.original(clips),
+        "v0.1": bench.loop(TEST_NAMES, SETTINGS["v0.1"], clips),
+    }
     print_header(clips[0].text, "Frame", *results)
     written = [pieces_by_frame(bench, result.transcripts[0]) for result in results.values()]
     for frame in sorted(set().union(*written)):

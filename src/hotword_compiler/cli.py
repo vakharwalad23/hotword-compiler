@@ -32,9 +32,6 @@ def _add_hotword_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--boost", type=float, default=Boosts.follow, help="bonus b")
     parser.add_argument("--first-boost", type=float, default=Boosts.first, help="bonus b1")
     parser.add_argument(
-        "--blank-boost", type=float, default=Boosts.blank, help="bonus for blank inside a name"
-    )
-    parser.add_argument(
         "--variants",
         action=argparse.BooleanOptionalAction,
         default=False,
@@ -103,7 +100,7 @@ def _compile(args: argparse.Namespace) -> int:
     trie = Trie([*names.values(), *variants.values()])
     code_size = args.code_size or default_code_size(len(names))
     layout = smaller_layout(trie, code_size) if args.layout == "auto" else args.layout
-    boosts = Boosts(args.first_boost, args.boost, args.blank_boost)
+    boosts = Boosts(args.first_boost, args.boost)
 
     original = onnx.load(_decoder_path(args))
     compiled = compile_model(original, trie, boosts, layout, code_size)
@@ -143,7 +140,7 @@ def _verify(args: argparse.Namespace) -> int:
     """Compare a compiled decoder with the reference bonus."""
     names, variants = _read_hotwords(args)
     trie = Trie([*names.values(), *variants.values()])
-    boosts = Boosts(args.first_boost, args.boost, args.blank_boost)
+    boosts = Boosts(args.first_boost, args.boost)
     original, compiled = Decoder(_decoder_path(args)), Decoder(args.compiled)
     worst = largest_difference(
         original,
