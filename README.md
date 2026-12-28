@@ -13,16 +13,16 @@ as in v0.1, find 19 points more names, and the other words do not get worse:
 | System | Names found | False names | WER, all words | WER, other words |
 | --- | --- | --- | --- | --- |
 | original | 642 of 1,397 (46.0%) | 47 | 20.69 | 18.73 |
-| **default, call list** | **906 (64.9%)** | 83 | 19.46 | 18.59 |
-| `--variants`, call list | 923 (66.1%) | 87 | 19.43 | 18.64 |
-| default, one list with all 705 names | 855 (61.2%) | 72 | 19.77 | 18.67 |
+| **default, call list** | **910 (65.1%)** | 82 | 19.42 | 18.57 |
+| `--variants`, call list | 927 (66.4%) | 86 | 19.40 | 18.63 |
+| default, one list with all 705 names | 857 (61.3%) | 71 | 19.74 | 18.66 |
 
-- The 95% interval of the gain from the original to the default is +16.5 to +22.1 points for names found, and
-  -0.28 to +0.03 for WER on other words. It comes from resampling whole calls 2,000 times.
+- The 95% interval of the gain from the original to the default is +16.7 to +22.3 points for names found, and
+  -0.29 to +0.02 for WER on other words. It comes from resampling whole calls 2,000 times.
 - The default settings were fixed before these clips were used. On the 755 clips from calls that are not in the dev file, the default
-  finds 64.8% of the names and the original 45.7%.
+  finds 65.1% of the names and the original 45.7%.
 - "False names" only looks for the names of the clip's own call. Counted with all 705 names, the original
-  writes 109, the default 120 and the merged list 228. A short list for each call is better.
+  writes 109, the default 119 and the merged list 226. A short list for each call is better.
 - For each of the 84 different lists, a compiled model gave the same tokens as the bonus in the loop, on every
   clip.
 - **This scoring is our own.** Do not compare it with numbers from papers that score differently. The rules
@@ -148,8 +148,9 @@ line per clip.
 - **A look-alike phrase can turn into a name.** "Post grades on the board" became "PostgreSQL on the board".
 - The bonus is not taken back when a name is started but not finished. With 200 names, "Ruggedau"
   became "Raghun" in one ordinary clip.
-- A name with a digit, such as "DDR5", is refused with an error. This leaves out 15 of the 705 names in the
-  benchmark, which still count as spoken.
+- A name with a space before a digit ("The Witcher 3"), or with a letter or punctuation right after one ("5G",
+  "3.0"), is refused with an error, because the tokenizer changes its spacing. "DDR5" and "Tele2 Russia" work.
+  This leaves out 9 of the 705 names in the benchmark, which still count as spoken.
 - A name that is a single piece can only be helped by `--first-boost`. `compile` warns about it.
 - A name can be written before it is fully spoken, so word timestamps for boosted names can be early. The
   largest gap on the synthetic clips is 6 frames, about 0.5 s. The end of the name may then be written twice,
