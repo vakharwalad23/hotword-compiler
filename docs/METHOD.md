@@ -15,6 +15,7 @@ version, read [IDEA.md](IDEA.md).
 10. [The decoding loop](#10-the-decoding-loop)
 11. [Why a name is written early](#11-why-a-name-is-written-early)
 12. [Verification](#12-verification)
+13. [What did not work](#13-what-did-not-work)
 
 ## 1. Notation
 
@@ -441,3 +442,9 @@ $$
 The blank is one of these scores. NaN and infinite scores are an error. The tests also compile with a boost
 or a blank boost that is wrong by 0.5. The verifier must then report a difference of about 0.5, which shows
 that it can fail.
+
+## 13. What did not work
+
+**A bonus for blank while a name is in progress.** It was meant to stop repeats such as "PostgreSQL SQL",
+but on the 772 real test clips a blank bonus of 5 lowered the names found from 906 to 884 of 1,397. It also
+raised WER from 19.46 to 20.25 on all words and from 18.59 to 19.32 on other words, so it was removed.
