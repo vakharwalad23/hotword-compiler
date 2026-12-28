@@ -15,6 +15,8 @@ version, read [IDEA.md](IDEA.md).
 10. [The decoding loop](#10-the-decoding-loop)
 11. [Why a name is written early](#11-why-a-name-is-written-early)
 12. [Verification](#12-verification)
+13. [The real-speech benchmark](#13-the-real-speech-benchmark)
+14. [What did not work](#14-what-did-not-work)
 
 ## 1. Notation
 
@@ -30,7 +32,6 @@ version, read [IDEA.md](IDEA.md).
 | $L$ | number of pieces on the longest path to an inner node |
 | $d$ | number of values in a piece code |
 | $b_1, b$ | bonus for starting a hotword and for continuing one, by default 0 and 8 |
-| $k$ | bonus for blank while a name is in progress, by default 0 |
 | $K$ | gate constant, 40 |
 | $A$ | $\tanh(1)$, the output of a unit that is on |
 | $\sigma$ | the logistic function |
@@ -50,16 +51,6 @@ After a history of emitted pieces, token $t$ gets the bonus
 $$
 \text{bonus}(t) = b_1 \cdot [t \text{ starts a hotword}] + b \cdot \left|\lbrace n \text{ active} : t \text{ is the piece of a child of } n \rbrace\right|
 $$
-
-Blank means "write nothing and wait". It gets a smaller bonus while a name is in progress:
-
-$$
-\text{bonus}(\text{blank}) = k \cdot \left|\lbrace n \text{ active} : n \text{ has children} \rbrace\right|
-$$
-
-A finished name has no children and gives blank nothing. The compiler refuses $k < 0$ and $k \ge b$,
-because a blank that gains as much as the next piece would cancel the boost. If two names overlap, their
-blank bonuses add up, and the sum can be larger than $b$.
 
 The active nodes follow a simple rule. If piece $t$ is emitted, then
 
@@ -110,7 +101,7 @@ flowchart LR
     N1 --> N2["LSTM 2, new units<br/>active nodes or last pieces"]
     N2 -->|"state of the last step"| N2
     N2 --> NJ["joint, new ReLU units<br/>one per inner node"]
-    NJ -->|"weight b to each child piece,<br/>weight k to blank"| O
+    NJ -->|"weight b to each child piece"| O
     classDef new fill:#fde68a,stroke:#b45309,color:#111827
     class EN,N1,N2,NJ new
 ```
@@ -121,21 +112,14 @@ The yellow boxes are new. No arrow goes from a yellow box to an old one, except 
 
 Both layouts add one ReLU unit $u_n$ per inner node $n$. Its encoder weights and encoder bias are 0, so
 the audio cannot move it. The layout makes sure that $u_n$ is 1 when $n$ is active and 0 otherwise. Its
-output weight is $b$ to the piece of every child of $n$, and $k$ to blank. The constant $b_1$ is added to
-the output bias of every first piece. The new part of the token scores is therefore
+output weight is $b$ to the piece of every child of $n$. The constant $b_1$ is added to the output bias
+of every first piece. The new part of the scores is therefore
 
 $$
 \Delta s_t = b_1 \cdot [t \text{ starts a hotword}] + \sum_{n \text{ inner}} b \cdot u_n \cdot [t \text{ is the piece of a child of } n]
 $$
 
-and the new part of the blank score is
-
-$$
-\Delta s_{\text{blank}} = \sum_{n \text{ inner}} k \cdot u_n
-$$
-
-This is the bonus of section 2. The blank term is the same in both layouts. It fills one more entry per
-row of the output weight, so no tensor changes size. What is left is to compute $u_n$.
+which is the bonus of section 2. What is left is to compute $u_n$.
 
 ## 4. Layout "trie"
 
@@ -319,7 +303,7 @@ flowchart LR
     class A1,A2,A3,A4 step
 ```
 
-With $b_1 = 0$, $b = 8$ and $k = 0$, the model writes "Zerodha" like this:
+With $b_1 = 0$ and $b = 8$, the model writes "Zerodha" like this:
 
 | Emitted so far | Active node | Boosted pieces | Register slots 0, 1, 2 |
 | --- | --- | --- | --- |
@@ -330,8 +314,7 @@ With $b_1 = 0$, $b = 8$ and $k = 0$, the model writes "Zerodha" like this:
 | `_Z er od ha` | 4 | none | `ha`, `od`, `er` |
 
 After `_Z`, both names are still possible, so both next pieces are boosted. After `er`, only "Zerodha"
-is left. With $k > 0$, blank also gets $+k$ in the three rows that boost a piece, and nothing after `ha`.
-If the model writes any other piece, no node is active and the bonus is gone at the next step.
+is left. If the model writes any other piece, no node is active and the bonus is gone at the next step.
 
 **In the "trie" layout** the state grows from 640 to 646. Take node 3 (`od`) after `_Z er od`. The layer 1
 unit of `od` holds $A$, and the unit of node 2 held $A$ after the step before. The input gate of node 3
@@ -402,31 +385,29 @@ token. The two ways must give the same tokens.
 
 ## 11. Why a name is written early
 
-At every frame the decoder chooses between writing a piece and blank. The bonus raises the next piece of a
-name but, with $k = 0$, not blank. So the next piece can win a few frames before it is heard. The rest of the
-sound is still to come, and the decoder writes it again.
+At every frame the decoder chooses between writing a piece and blank, which means "write nothing and wait".
+The bonus raises the next piece of a name but not blank. So the next piece can win a few frames before it
+is heard. The rest of the sound is still to come, and the decoder writes it again.
 
 This is the clip "We talked about PostgreSQL this morning." with the 20 test names, printed by
 `scripts/evaluate.py trace`. A frame is 80 ms, and an empty cell means that nothing was written:
 
-| Frame | Original | $b = 8$, $k = 0$ | $b = 8$, $k = 5$ |
-| --- | --- | --- | --- |
-| 10 | `_P` | `_P` | `_P` |
-| 12 | `ost` | `ost` | `ost` |
-| 13 |  | `g` | `g` |
-| 15 | `g` | `re` | `re` |
-| 17 | `re` | `S` | `S` |
-| 18 | `S` | `Q` |  |
-| 19 |  | `L` | `Q` |
-| 20 |  | `_S` | `L` |
-| 22 | `Q` | `Q` |  |
-| 24 | `L` | `L` |  |
-| 27 | `_this` | `_this` | `_this` |
+| Frame | Original | $b = 8$ |
+| --- | --- | --- |
+| 10 | `_P` | `_P` |
+| 12 | `ost` | `ost` |
+| 13 |  | `g` |
+| 15 | `g` | `re` |
+| 17 | `re` | `S` |
+| 18 | `S` | `Q` |
+| 19 |  | `L` |
+| 20 |  | `_S` |
+| 22 | `Q` | `Q` |
+| 24 | `L` | `L` |
+| 27 | `_this` | `_this` |
 
-With $k = 0$ the name is finished on frame 19, 5 frames before the original. The model then hears the end of
-the name and writes "SQL" a second time. With $k = 5$ the last two pieces come one frame later, and
-nothing is repeated. The price is that a last piece with weak sound can lose to blank, as when "Groww"
-becomes "Grow".
+The boosted name is finished on frame 19, 5 frames before the original. The model then hears the end of the
+name and writes "SQL" a second time.
 
 ## 12. Verification
 
@@ -438,6 +419,55 @@ $$
 \max_{t} \left| s^{\text{compiled}}_t - s^{\text{original}}_t - \text{bonus}(t) \right| < 0.001
 $$
 
-The blank is one of these scores. NaN and infinite scores are an error. The tests also compile with a boost
-or a blank boost that is wrong by 0.5. The verifier must then report a difference of about 0.5, which shows
-that it can fail.
+NaN and infinite scores are an error. The tests also compile with a boost that is wrong by 0.5. The
+verifier must then report a difference of about 0.5, which shows that it can fail.
+
+## 13. The real-speech benchmark
+
+`scripts/benchmark.py` runs on the test file of `argmaxinc/contextual-earnings22`, at a pinned revision: 772
+clips of 15 seconds from 54 earnings calls. The dataset gives each clip the list of names of its call. For
+some calls this list differs a little from clip to clip, so there are 84 different lists. The benchmark always
+uses the list that came with the clip. Names that the compiler refuses, 15 of 705, are left out of the trie but
+not out of the score.
+
+1. Encode each clip once and keep the encoder frames in `outputs/`.
+2. Decode with the original model, with the default settings, with `--variants`, and with one merged list of all
+   705 names. The bonus is added in the loop, 64 clips at a time.
+3. Decode again, one clip at a time, with the loop of section 10. Every clip must give the same tokens.
+4. Compile a model for each list, with the default options, and decode the clips of that list with it. Every
+   clip must give the same tokens as the loop.
+
+The default settings were fixed before the test clips were used. The clips only decided what to leave out, see
+section 14. Of the 9 calls in the dev file, 8 are also in the test file, so the benchmark also reports the 755
+test clips from the other 46 calls.
+
+**Words.** Both texts are put in lower case, every character outside a-z and 0-9 becomes a space, and "uh",
+"um", "inaudible" and "unk" are dropped.
+
+**Names.** The scorer walks through the words of a text and takes the longest name of the call that starts at
+each word, so "Toshiba Corporation" is not also counted as "Toshiba". With $r_c(w)$ and $h_c(w)$ the number of
+times that name $w$ is in the reference and in the output of clip $c$:
+
+$$
+\text{found} = \sum_{c, w} \min(r_c(w), h_c(w)) \qquad \text{false} = \sum_{c, w} \max(0, h_c(w) - r_c(w))
+$$
+
+**Errors.** WER on all words is the usual one. WER on other words counts the wrong and missing reference words
+that are not part of a name, plus all inserted words, and divides by the number of reference words that are
+not part of a name.
+
+**Intervals.** Clips of one call are not independent, because they share speakers, a topic and most of the
+list. So whole calls are drawn with replacement, 2,000 times with a fixed seed. The interval holds the middle
+95% of the differences between two systems.
+
+These rules are our own, so the numbers cannot be compared with papers that score differently.
+
+## 14. What did not work
+
+**A bonus for blank while a name is in progress.** It was meant to stop repeats such as "PostgreSQL SQL",
+but on the 772 real test clips a blank bonus of 5 lowered the names found from 906 to 884 of 1,397. It also
+raised WER from 19.46 to 20.25 on all words and from 18.59 to 19.32 on other words, so it was removed.
+
+**Other ways to split a name into pieces.** The model can write the same name with different pieces, so a
+prototype also added other splits of each name to the trie. It gave no clear gain on the same clips, so it is
+not in the compiler.

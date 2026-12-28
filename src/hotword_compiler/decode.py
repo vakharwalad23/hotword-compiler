@@ -54,24 +54,32 @@ class Decoder:
         self.state_size: int = inputs["input_states_1"][2]
         self.blank: int = self._run.get_outputs()[0].shape[3] - DURATIONS - 1
 
-    def initial_state(self) -> State:
+    def initial_state(self, batch: int = 1) -> State:
         """Return the state before the first token."""
-        zeros = np.zeros((2, 1, self.state_size), np.float32)
+        zeros = np.zeros((2, batch, self.state_size), np.float32)
         return zeros, zeros
 
     def step(self, frame: FloatArray, last: int, state: State) -> tuple[FloatArray, State]:
         """Return the scores for one frame and the state after the last token."""
+        scores, after = self.step_batch(frame[None], [last], state)
+        return scores[0], after
+
+    def step_batch(
+        self, frames: FloatArray, last: Sequence[int], state: State
+    ) -> tuple[FloatArray, State]:
+        """Return the scores [batch, size] for one frame per clip and the states after them."""
+        batch = len(frames)
         scores, _, hidden, cell = self._run.run(
             ["outputs", "prednet_lengths", "output_states_1", "output_states_2"],
             {
-                "encoder_outputs": frame[None, :, None],
-                "targets": np.array([[last]], np.int32),
-                "target_length": np.array([1], np.int32),
+                "encoder_outputs": frames[:, :, None],
+                "targets": np.array(last, np.int32)[:, None],
+                "target_length": np.ones(batch, np.int32),
                 "input_states_1": state[0],
                 "input_states_2": state[1],
             },
         )
-        return scores.reshape(-1), (hidden, cell)
+        return scores.reshape(batch, -1), (hidden, cell)
 
 
 @dataclass(frozen=True)

@@ -257,7 +257,7 @@ def widen_lstm(lstm: Lstm, inputs: int, hidden: int, idle: Gates) -> Lstm:
 def widen_joint(
     base: Weights, trie: Trie, boosts: Boosts, hidden: int
 ) -> tuple[Linear, Linear, Linear]:
-    """Add one ReLU unit per inner node that boosts the children of that node and blank."""
+    """Add one ReLU unit per inner node that boosts the children of that node."""
     inner = trie.inner_nodes()
     old = base.output.weight.shape[0]
     joint, scores = old + len(inner), base.output.bias.shape[0]
@@ -271,6 +271,5 @@ def widen_joint(
     output = Linear(pad(base.output.weight, (joint, scores)), base.output.bias.copy())
     for unit, node in enumerate(inner, start=old):
         output.weight[unit, list(trie.children[node])] = boosts.follow
-        output.weight[unit, base.vocab - 1] = boosts.blank
     output.bias[list(trie.children[ROOT])] += boosts.first
     return encoder, prediction, output
